@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+*.zip
+server/data/v6
+deploy-cloudrun.sh
+DEPLOY_WORKSPACE.md

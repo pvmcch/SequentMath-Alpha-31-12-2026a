@@ -1,11 +1,4 @@
-<div align="center">
+# SequentMath 0.1 alpha
+Copyright © 2026 Attention Layer Consulting. All rights reserved. Free for non-commercial use by individuals and institutions only. Commercial use requires prior written permission. Conceived and created by Paul Vincent Mc Crory — pvmcch@gmail.com — WhatsApp: @ErrigalPeak.
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-
-  <h1>Built with AI Studio</h2>
-
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+Partial prototype, not production-ready. See docs/math-status.md and docs/implementation-status.md. Install Node 22.16+ (prefer a supported Node 24 release), run `npm install`, `node scripts/setup.mjs`, `npm run dev`, then open http://localhost:3000. Setup prints four random researcher access keys; save privately. Do not expose this alpha publicly. Team & Self-Assessment contains the new attention panel. `npm test` runs isolated tests. Original requirements and new master specification are in docs. No external AI required for new heuristic attention. Do not enable Lean execution without isolation.
