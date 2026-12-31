@@ -7,12 +7,13 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
-import { generateStatusSummaryDraft, runRagSynthesis } from './server/gemini';
+import { generateStatusSummaryDraft, runRagSynthesis, runReasoningStageDraft } from './server/gemini';
 import { cosineSimilarity, encodeQueryToVector, store } from './server/store';
+import { buildSeedReasoningNotebooks } from './server/reasoning-seed';
 import { team } from './server/team';
 import { checkLean, semanticScores } from './server/research';
 import { activeClaim, demoteUnsupported, downstream, unmet } from './src/lib/frontier';
-import type { Member, ProofEdge, ProofNode, PublishJob } from './src/types';
+import type { Member, ProofEdge, ProofNode, PublishJob, ReasoningNotebook, ReasoningStageId } from './src/types';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -24,6 +25,53 @@ const SESSION_SECRET =
 if (OPEN_TESTING && !/^[a-f0-9]{64}$/i.test(process.env.SEQUENT_LEDGER_KEY || '')) {
   process.env.SEQUENT_LEDGER_KEY = crypto.randomBytes(32).toString('hex');
   console.warn('Open testing mode: generated ephemeral SEQUENT_LEDGER_KEY for this process.');
+}
+
+// In Open Testing demo mode, pre-complete unanimous AI approval for "rag"
+// while keeping governance.mjs strictly default-off for production and tests.
+function bootstrapOpenTestingDemoAccess(): void {
+  if (!OPEN_TESTING) return;
+  const members = store.getData().members;
+  if (!members.length) return;
+  const pi = members[0]; // E. Rostova (Principal Investigator)
+  const existing = gov.status(pi.id).approved.some((p: { capability?: string }) => p.capability === 'rag');
+  if (existing) return;
+
+  const provider =
+    process.env.GEMINI_API_KEY || (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY)
+      ? 'gemini'
+      : process.env.OPENAI_API_KEY
+        ? 'openai'
+        : 'claude';
+  const model =
+    process.env.SEQUENT_DEMO_MODEL ||
+    (provider === 'gemini'
+      ? 'gemini-2.5-flash'
+      : provider === 'openai'
+        ? 'gpt-4o-mini'
+        : 'claude-3-5-sonnet-latest');
+
+  try {
+    const proposal = gov.propose(
+      pi.id,
+      members.map((m) => m.id),
+      {
+        kind: 'ai',
+        capability: 'rag',
+        provider,
+        model,
+        purpose: 'Open-testing demo: pre-approved unanimous access for RAG and 7-stage CoT drafts',
+      }
+    );
+    for (const m of members) {
+      gov.vote(m.id, proposal.id, 'yes');
+    }
+    console.log(
+      `Open testing demo: pre-approved unanimous "rag" access (${provider}/${model}) for ${members.length}/${members.length} researchers.`
+    );
+  } catch (err) {
+    console.warn('Could not bootstrap open-testing AI approval:', err);
+  }
 }
 
 function signMemberSession(memberId: string): string {
@@ -768,6 +816,371 @@ app.post('/api/rag/query', async (req: Request, res: Response) => {
   }
 });
 
+// Reasoning Protocol Notebooks (7-stage exploratory reasoning workflow)
+const ReasoningStageIdSchema = z.enum([
+  'orientation',
+  'toy_cases',
+  'translation',
+  'literature',
+  'friction',
+  'subgoals',
+  'handoff',
+]);
+
+const ReasoningLensSchema = z.enum([
+  'algebraist',
+  'analyst',
+  'probabilist',
+  'combinatorialist',
+  'geometric_topologist',
+  'formalist',
+]);
+
+const ReasoningStageStatusSchema = z.enum(['empty', 'draft', 'active', 'stalled', 'reviewed']);
+
+const CreateReasoningSchema = z.object({
+  title: z.string().min(3).max(160),
+  targetNodeId: z.string().max(80).optional(),
+  lens: ReasoningLensSchema.default('analyst'),
+  problemStatement: z.string().min(10).max(2000),
+  teamContext: z.string().max(2000).optional().default(''),
+});
+
+const UpdateReasoningSchema = z.object({
+  title: z.string().min(3).max(160).optional(),
+  targetNodeId: z.string().max(80).optional(),
+  lens: ReasoningLensSchema.optional(),
+  problemStatement: z.string().min(5).max(2000).optional(),
+  teamContext: z.string().max(2000).optional(),
+  stageUpdate: z
+    .object({
+      stageId: ReasoningStageIdSchema,
+      content: z.string().max(12000),
+      status: ReasoningStageStatusSchema.optional(),
+    })
+    .optional(),
+  handoff: z
+    .object({
+      solid: z.string().max(3000),
+      bottleneck: z.string().max(3000),
+      questions: z.string().max(3000),
+      nextStep: z.string().max(2000),
+    })
+    .optional(),
+});
+
+function ensureNotebooks(): ReasoningNotebook[] {
+  const data = store.getData();
+  if (!Array.isArray(data.reasoningNotebooks) || data.reasoningNotebooks.length === 0) {
+    data.reasoningNotebooks = buildSeedReasoningNotebooks();
+    store.save();
+  }
+  return data.reasoningNotebooks;
+}
+
+app.get('/api/reasoning', (_req: Request, res: Response) => {
+  res.json({ notebooks: ensureNotebooks() });
+});
+
+app.post('/api/reasoning', (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  if (!actor.permissions.editOwnWorkspace && !actor.permissions.editProofGraph) {
+    res.status(403).json({ error: `RBAC denied: ${actor.roleLabel} cannot create reasoning notebooks.` });
+    return;
+  }
+  const parsed = CreateReasoningSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a clear title and problem statement (at least 10 chars).' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const emptyStage = () => ({ content: '', status: 'empty' as const, updatedById: actor.id, updatedAt: now });
+  const notebook: ReasoningNotebook = {
+    id: `rn-${crypto.randomBytes(4).toString('hex')}`,
+    title: parsed.data.title.trim(),
+    targetNodeId: parsed.data.targetNodeId || undefined,
+    lens: parsed.data.lens,
+    problemStatement: parsed.data.problemStatement.trim(),
+    teamContext: parsed.data.teamContext.trim(),
+    stages: {
+      orientation: emptyStage(),
+      toy_cases: emptyStage(),
+      translation: emptyStage(),
+      literature: emptyStage(),
+      friction: emptyStage(),
+      subgoals: emptyStage(),
+      handoff: emptyStage(),
+    },
+    handoff: { solid: '', bottleneck: '', questions: '', nextStep: '' },
+    createdById: actor.id,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const notebooks = ensureNotebooks();
+  notebooks.unshift(notebook);
+  store.save();
+
+  const entry = store.appendAudit({
+    actorId: actor.id,
+    actorType: 'human',
+    action: 'REASONING_NOTEBOOK_CREATED',
+    targetType: 'reasoning_notebook',
+    targetId: notebook.id,
+    summary: `${actor.shortName} opened 7-stage reasoning notebook "${notebook.title}" (${notebook.lens}).`,
+    metadata: { lens: notebook.lens, targetNodeId: notebook.targetNodeId ?? '' },
+  });
+  broadcast('reasoning:update', notebook);
+  broadcast('audit:append', entry);
+  res.status(201).json({ notebook, auditEntry: entry });
+});
+
+app.put('/api/reasoning/:id', (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  if (!actor.permissions.editOwnWorkspace && !actor.permissions.editProofGraph) {
+    res.status(403).json({ error: `RBAC denied: ${actor.roleLabel} cannot edit reasoning notebooks.` });
+    return;
+  }
+  const parsed = UpdateReasoningSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid reasoning notebook update.' });
+    return;
+  }
+  const notebooks = ensureNotebooks();
+  const nb = notebooks.find((n) => n.id === req.params.id);
+  if (!nb) {
+    res.status(404).json({ error: 'Reasoning notebook not found.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  if (parsed.data.title !== undefined) nb.title = parsed.data.title.trim();
+  if (parsed.data.targetNodeId !== undefined) nb.targetNodeId = parsed.data.targetNodeId || undefined;
+  if (parsed.data.lens !== undefined) nb.lens = parsed.data.lens;
+  if (parsed.data.problemStatement !== undefined) nb.problemStatement = parsed.data.problemStatement.trim();
+  if (parsed.data.teamContext !== undefined) nb.teamContext = parsed.data.teamContext;
+  if (parsed.data.handoff) nb.handoff = parsed.data.handoff;
+
+  let summary = `${actor.shortName} updated reasoning notebook "${nb.title}".`;
+  if (parsed.data.stageUpdate) {
+    const { stageId, content, status } = parsed.data.stageUpdate;
+    const prevStatus = nb.stages[stageId]?.status ?? 'empty';
+    nb.stages[stageId] = {
+      content,
+      status: status ?? (content.trim() ? (prevStatus === 'empty' ? 'draft' : prevStatus) : 'empty'),
+      updatedById: actor.id,
+      updatedAt: now,
+    };
+    summary = `${actor.shortName} saved stage "${stageId}" in "${nb.title}".`;
+  }
+  nb.updatedAt = now;
+  store.save();
+
+  const entry = store.appendAudit({
+    actorId: actor.id,
+    actorType: 'human',
+    action: 'REASONING_STAGE_SAVED',
+    targetType: 'reasoning_notebook',
+    targetId: nb.id,
+    summary,
+    metadata: {
+      stageId: parsed.data.stageUpdate?.stageId ?? 'meta',
+      lens: nb.lens,
+    },
+  });
+  broadcast('reasoning:update', nb);
+  broadcast('audit:append', entry);
+  res.json({ notebook: nb, auditEntry: entry });
+});
+
+const PromoteReasoningNodeSchema = z.object({
+  label: z.string().min(3).max(120),
+  type: z.enum(['lemma', 'conjecture', 'dead_end', 'prior_art', 'construction']).default('conjecture'),
+  notes: z.string().max(2000).optional().default(''),
+  connectRelation: z.enum(['depends_on', 'supports', 'contradicts', 'analogy']).default('depends_on'),
+});
+
+app.post('/api/reasoning/:id/promote-node', (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  if (!actor.permissions.editProofGraph) {
+    res.status(403).json({
+      error: `RBAC denied: ${actor.roleLabel} role cannot promote claims to the proof mind map.`,
+    });
+    return;
+  }
+  const parsed = PromoteReasoningNodeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a concise claim label (3–120 chars).' });
+    return;
+  }
+  const nb = ensureNotebooks().find((n) => n.id === req.params.id);
+  if (!nb) {
+    res.status(404).json({ error: 'Reasoning notebook not found.' });
+    return;
+  }
+
+  const data = store.getData();
+  const nextIndex = data.nodes.length + 1;
+  const prefixMap = {
+    lemma: 'LEM',
+    conjecture: 'CONJ',
+    dead_end: 'DEAD',
+    prior_art: 'REF',
+    construction: 'CONS',
+  };
+  const now = new Date().toISOString();
+  const newNode: ProofNode = {
+    id: `node-${crypto.randomBytes(4).toString('hex')}`,
+    code: `${prefixMap[parsed.data.type]}-${nextIndex}`,
+    label: parsed.data.label.trim(),
+    type: parsed.data.type,
+    status: parsed.data.type === 'dead_end' ? 'blocked' : parsed.data.type === 'prior_art' ? 'literature' : 'conjectured',
+    ownerId: actor.id,
+    x: 240 + ((nextIndex * 115) % 600),
+    y: 170 + ((nextIndex * 75) % 340),
+    leanSignature: `-- promoted from reasoning notebook: ${nb.title}\n-- ${parsed.data.label.trim()}`,
+    notes: parsed.data.notes || `Promoted from 7-stage reasoning notebook "${nb.title}".`,
+    priorArtRefs: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  data.nodes.push(newNode);
+
+  let newEdge: ProofEdge | null = null;
+  if (nb.targetNodeId && data.nodes.some((n) => n.id === nb.targetNodeId)) {
+    newEdge = {
+      id: `e-${crypto.randomBytes(4).toString('hex')}`,
+      source: newNode.id,
+      target: nb.targetNodeId,
+      relation: parsed.data.connectRelation,
+      label: parsed.data.connectRelation.replace('_', ' '),
+    };
+    data.edges.push(newEdge);
+  }
+  store.save();
+
+  const entry = store.appendAudit({
+    actorId: actor.id,
+    actorType: 'human',
+    action: newNode.type === 'dead_end' ? 'DEAD_END_RECORDED' : 'PROOF_NODE_CREATED',
+    targetType: 'proof_node',
+    targetId: newNode.id,
+    summary: `${actor.shortName} promoted ${newNode.code} "${newNode.label}" from reasoning notebook "${nb.title}".`,
+    metadata: { notebookId: nb.id, nodeType: newNode.type },
+  });
+  broadcast('node:create', newNode);
+  if (newEdge) broadcast('edge:create', newEdge);
+  propagate(newNode.id, actor);
+  broadcast('audit:append', entry);
+  res.status(201).json({ node: newNode, edge: newEdge, auditEntry: entry });
+});
+
+const ShareHandoffSchema = z.object({
+  channel: z.enum(['general', 'formalization', 'literature']).default('general'),
+  body: z.string().min(10).max(2000),
+});
+
+app.post('/api/reasoning/:id/share-handoff', (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  if (!actor.permissions.postMessages) {
+    res.status(403).json({ error: `RBAC denied: ${actor.roleLabel} cannot post handoff notes.` });
+    return;
+  }
+  const parsed = ShareHandoffSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Handoff brief must be between 10 and 2000 characters.' });
+    return;
+  }
+  const nb = ensureNotebooks().find((n) => n.id === req.params.id);
+  if (!nb) {
+    res.status(404).json({ error: 'Reasoning notebook not found.' });
+    return;
+  }
+
+  const data = store.getData();
+  const msg = {
+    id: `msg-${crypto.randomBytes(4).toString('hex')}`,
+    channel: parsed.data.channel,
+    authorId: actor.id,
+    body: parsed.data.body.trim(),
+    linkedNodeId: nb.targetNodeId,
+    pinned: false,
+    timestamp: new Date().toISOString(),
+  };
+  data.messages.push(msg);
+  store.save();
+
+  const entry = store.appendAudit({
+    actorId: actor.id,
+    actorType: 'human',
+    action: 'HANDOFF_SHARED',
+    targetType: 'reasoning_notebook',
+    targetId: nb.id,
+    summary: `${actor.shortName} posted Stage 7 handoff brief for "${nb.title}" to #${msg.channel}.`,
+    metadata: { channel: msg.channel },
+  });
+  broadcast('chat:new', msg);
+  broadcast('audit:append', entry);
+  res.status(201).json({ message: msg, auditEntry: entry });
+});
+
+const DraftStageSchema = z.object({
+  stageId: ReasoningStageIdSchema,
+  stageTitle: z.string().min(2).max(120),
+  stageSummary: z.string().min(5).max(500),
+});
+
+app.post('/api/reasoning/:id/draft-stage', async (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  const parsed = DraftStageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid stage drafting request.' });
+    return;
+  }
+  const nb = ensureNotebooks().find((n) => n.id === req.params.id);
+  if (!nb) {
+    res.status(404).json({ error: 'Reasoning notebook not found.' });
+    return;
+  }
+  const data = store.getData();
+  const query = `${parsed.data.stageTitle}: ${nb.problemStatement}`.slice(0, 800);
+  const qVec = encodeQueryToVector(query);
+  const real = await semanticScores(query, data.vectorDocs, cosineSimilarity);
+  const ranked = data.vectorDocs
+    .map((doc) => ({ doc, similarity: Number((real?.get(doc.id) ?? cosineSimilarity(qVec, doc.embedding)).toFixed(4)) }))
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, 4);
+
+  try {
+    const draft = await runReasoningStageDraft({
+      stageId: parsed.data.stageId,
+      stageTitle: parsed.data.stageTitle,
+      stageSummary: parsed.data.stageSummary,
+      lens: nb.lens,
+      problemStatement: nb.problemStatement,
+      teamContext: nb.teamContext,
+      existingContent: nb.stages[parsed.data.stageId as ReasoningStageId]?.content ?? '',
+      project: data.activeProject,
+      retrieved: ranked,
+    });
+
+    const entry = store.appendAudit({
+      actorId: 'agent-rag',
+      actorType: 'agent',
+      action: 'REASONING_STAGE_AI_DRAFT',
+      targetType: 'reasoning_notebook',
+      targetId: nb.id,
+      summary: `Agent drafted Stage "${parsed.data.stageTitle}" for ${actor.shortName} in "${nb.title}".`,
+      metadata: { requestedBy: actor.id, stageId: parsed.data.stageId },
+    });
+    broadcast('audit:append', entry);
+    res.json({ draft, retrieved: ranked, auditEntry: entry });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to draft reasoning stage.';
+    const status = message.includes('AI OFF') ? 409 : 502;
+    res.status(status).json({ error: message, retrieved: ranked });
+  }
+});
+
 // Real-time Team Communications
 const ChatPostSchema = z.object({
   channel: z.enum(['general', 'formalization', 'literature']).default('general'),
@@ -1066,6 +1479,7 @@ async function start() {
   }
 
   const host = process.env.HOST || '0.0.0.0';
+  bootstrapOpenTestingDemoAccess();
   server.listen(PORT, host, () => {
     console.log(`Sequent server running on http://${host}:${PORT}`);
   });

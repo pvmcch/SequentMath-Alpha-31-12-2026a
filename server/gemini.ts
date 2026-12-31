@@ -74,3 +74,55 @@ export async function generateStatusSummaryDraft(params: {
   }
   return output;
 }
+
+export async function runReasoningStageDraft(params: {
+  stageId: string;
+  stageTitle: string;
+  stageSummary: string;
+  lens: string;
+  problemStatement: string;
+  teamContext: string;
+  existingContent: string;
+  project: ActiveProject;
+  retrieved: RagResultItem[];
+}): Promise<string> {
+  const contextLines = params.retrieved
+    .map(
+      (r, idx) =>
+        `[${idx + 1}] (${r.doc.source} · ${r.doc.refId} · sim=${r.similarity.toFixed(3)}) ${r.doc.title}: ${r.doc.snippet}`
+    )
+    .join('\n');
+
+  const systemInstruction = `You are a senior research mathematician collaborating within a multidisciplinary team.
+Think out loud authentically to document internal chain of thought for collaborators. Do NOT skip straight to a polished textbook proof.
+Expose heuristic, exploratory, and self-critical reasoning—including dead ends, sanity checks, and explicit handoffs.
+STRICT DISCIPLINE:
+- Never use hand-waving phrases such as "clearly", "obviously", "it follows easily", "trivially", or "straightforwardly".
+- Explicitly tag every unverified step with [UNVERIFIED], candidate claim with [CONJECTURE], and constant/citation/edge-case lookup with [NEEDS CHECK].
+- Cite ONLY the retrieved references below when referencing prior art; flag anything else as [NEEDS CHECK].
+- Return plain Markdown bullet points ready to insert into Stage "${params.stageTitle}" (no outer title heading).`;
+
+  const input = `Active Project: ${params.project.title} (${params.project.code})
+Target Bound: ${params.project.targetBound}
+Primary Lens: ${params.lens}
+Stage Focus: ${params.stageTitle} — ${params.stageSummary}
+
+Problem Statement:
+${params.problemStatement}
+
+Current Team Context / Partial Results:
+${params.teamContext || 'None specified.'}
+
+Existing Draft in This Stage:
+${params.existingContent || '(empty)'}
+
+Retrieved Vector Corpus Matches:
+${contextLines || '(none)'}`;
+
+  const output = (await modelCall('rag', input, systemInstruction)).trim();
+  if (!output) {
+    throw new Error('Model returned an empty reasoning stage draft.');
+  }
+  return output;
+}
+

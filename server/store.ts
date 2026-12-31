@@ -9,9 +9,11 @@ import type {
   ProofEdge,
   ProofNode,
   PublishJob,
+  ReasoningNotebook,
   VectorDoc,
   WorkspaceSnapshot,
 } from '../src/types';
+import { buildSeedReasoningNotebooks } from './reasoning-seed';
 
 export interface ServerStoreData {
   activeProject: ActiveProject;
@@ -26,6 +28,7 @@ export interface ServerStoreData {
   messages: ChatMessage[];
   auditLog: AuditEntry[];
   publishJobs: PublishJob[];
+  reasoningNotebooks?: ReasoningNotebook[];
 }
 
 export const GENESIS_HASH =
@@ -959,6 +962,10 @@ class SequentStore {
         const raw = fs.readFileSync(STORE_PATH, 'utf-8');
         const parsed = JSON.parse(raw) as ServerStoreData;
         if (parsed?.activeProject?.id && Array.isArray(parsed?.members)) {
+          if (!Array.isArray(parsed.reasoningNotebooks) || parsed.reasoningNotebooks.length === 0) {
+            parsed.reasoningNotebooks = buildSeedReasoningNotebooks();
+            this.saveData(parsed);
+          }
           return parsed;
         }
       }
@@ -966,6 +973,7 @@ class SequentStore {
       // Fall back cleanly to fresh seed when store file is absent or unreadable
     }
     const seed = createInitialSeed();
+    seed.reasoningNotebooks = buildSeedReasoningNotebooks();
     this.saveData(seed);
     return seed;
   }

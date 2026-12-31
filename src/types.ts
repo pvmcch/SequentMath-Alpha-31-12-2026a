@@ -186,7 +186,7 @@ export interface AuditEntry {
   actorId: string;
   actorType: 'human' | 'agent';
   action: string;
-  targetType: 'workspace' | 'proof_node' | 'proof_edge' | 'rag_query' | 'publish_job' | 'project_lock' | 'auth' | 'comms' | 'approach';
+  targetType: 'workspace' | 'proof_node' | 'proof_edge' | 'rag_query' | 'publish_job' | 'project_lock' | 'auth' | 'comms' | 'approach' | 'reasoning_notebook';
   targetId: string;
   summary: string;
   metadata?: Record<string, string | number | boolean>;
@@ -228,8 +228,56 @@ export interface AppStateSnapshot {
   messages: ChatMessage[];
   auditLog: AuditEntry[];
   publishJobs: PublishJob[];
+  reasoningNotebooks?: ReasoningNotebook[];
   presenceIds: string[];
   currentMemberId: string;
+}
+
+export type ReasoningStageId =
+  | 'orientation'
+  | 'toy_cases'
+  | 'translation'
+  | 'literature'
+  | 'friction'
+  | 'subgoals'
+  | 'handoff';
+
+export type ReasoningLens =
+  | 'algebraist'
+  | 'analyst'
+  | 'probabilist'
+  | 'combinatorialist'
+  | 'geometric_topologist'
+  | 'formalist';
+
+export type ReasoningStageStatus = 'empty' | 'draft' | 'active' | 'stalled' | 'reviewed';
+
+export interface ReasoningStageEntry {
+  content: string;
+  status: ReasoningStageStatus;
+  updatedById: string;
+  updatedAt: string;
+}
+
+export interface ReasoningHandoff {
+  solid: string;
+  bottleneck: string;
+  questions: string;
+  nextStep: string;
+}
+
+export interface ReasoningNotebook {
+  id: string;
+  title: string;
+  targetNodeId?: string;
+  lens: ReasoningLens;
+  problemStatement: string;
+  teamContext: string;
+  stages: Record<ReasoningStageId, ReasoningStageEntry>;
+  handoff: ReasoningHandoff;
+  createdById: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface RagResultItem {

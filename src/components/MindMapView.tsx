@@ -1,13 +1,15 @@
-import { useMemo, useRef, useState } from 'react';
-import { Plus, Link2, ZoomIn, ZoomOut, RotateCcw, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Link2, ZoomIn, ZoomOut, RotateCcw, X, ListChecks } from 'lucide-react';
 import type { AppStateSnapshot, EdgeRelation, NodeStatus, NodeType, ProofNode } from '../types';
 import { api } from '../lib/api';
 import { Avatar, statusMeta } from './Avatar';
+import { ReasoningView } from './ReasoningView';
 
 interface MindMapViewProps {
   state: AppStateSnapshot;
   selectedNodeId: string;
   onSelectNode: (id: string) => void;
+  onNavigate?: (tab: string) => void;
   onNotify: (tone: 'info' | 'error' | 'success', msg: string) => void;
 }
 
@@ -19,7 +21,7 @@ const EDGE_STYLE: Record<EdgeRelation, { color: string; dash: string }> = {
   merged_into: { color: '#1D4ED8', dash: '' },
 };
 
-export function MindMapView({ state, selectedNodeId, onSelectNode, onNotify }: MindMapViewProps) {
+export function MindMapView({ state, selectedNodeId, onSelectNode, onNavigate, onNotify }: MindMapViewProps) {
   const currentUser = state.members.find((m) => m.id === state.currentMemberId) ?? state.members[0];
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -46,6 +48,33 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNotify }: M
   const [edgeTarget, setEdgeTarget] = useState('node-flattening');
   const [edgeRelation, setEdgeRelation] = useState<EdgeRelation>('supports');
   const [edgeLabel, setEdgeLabel] = useState('');
+
+  // Node-scoped Reasoning Protocol overlay toggle
+  const [overlayNodeId, setOverlayNodeId] = useState<string | null>(null);
+
+  const toggleReasoningOverlay = (nodeId: string) => {
+    onSelectNode(nodeId);
+    setOverlayNodeId((prev) => (prev === nodeId ? null : nodeId));
+  };
+
+  useEffect(() => {
+    if (!overlayNodeId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOverlayNodeId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [overlayNodeId]);
+
+  const notebookCountByNode = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const nb of state.reasoningNotebooks ?? []) {
+      if (nb.targetNodeId) {
+        counts.set(nb.targetNodeId, (counts.get(nb.targetNodeId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [state.reasoningNotebooks]);
 
   const filteredNodes = useMemo(() => {
     return state.nodes.filter((n) => {
@@ -385,6 +414,8 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNotify }: M
                 const isSelected = selectedNode?.id === node.id;
                 const owner = state.members.find((m) => m.id === node.ownerId);
                 const shortLabel = node.label.length > 26 ? node.label.slice(0, 25) + '…' : node.label;
+                const nbCount = notebookCountByNode.get(node.id) ?? 0;
+                const isOverlayOpen = overlayNodeId === node.id;
                 return (
                   <g
                     key={node.id}
@@ -397,8 +428,8 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNotify }: M
                       height="64"
                       rx="10"
                       fill={isSelected ? meta.fill : '#FFFFFF'}
-                      stroke={isSelected ? meta.stroke : '#CBD5E1'}
-                      strokeWidth={isSelected ? 2 : 1.2}
+                      stroke={isOverlayOpen ? '#1D4ED8' : isSelected ? meta.stroke : '#CBD5E1'}
+                      strokeWidth={isOverlayOpen || isSelected ? 2 : 1.2}
                     />
                     <text
                       x="12"
@@ -410,6 +441,50 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNotify }: M
                     >
                       {node.code} · {owner?.shortName ?? ''}
                     </text>
+                    {/* In-node Reasoning Protocol (CoT) toggle */}
+                    <g
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Toggle Reasoning Protocol for ${node.code}`}
+                      transform="translate(124, 7)"
+                      style={{ cursor: 'pointer' }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        toggleReasoningOverlay(node.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          toggleReasoningOverlay(node.id);
+                        }
+                      }}
+                    >
+                      <title>
+                        {nbCount > 0
+                          ? `Toggle Reasoning Protocol (${nbCount})`
+                          : 'Start Reasoning Protocol for this node'}
+                      </title>
+                      <rect
+                        width="40"
+                        height="17"
+                        rx="5"
+                        fill={isOverlayOpen ? '#1D4ED8' : nbCount > 0 ? '#EFF6FF' : '#F8FAFC'}
+                        stroke={isOverlayOpen ? '#1D4ED8' : nbCount > 0 ? '#93C5FD' : '#CBD5E1'}
+                        strokeWidth="1"
+                      />
+                      <text
+                        x="20"
+                        y="11.5"
+                        textAnchor="middle"
+                        fontSize="8.5"
+                        fontWeight="600"
+                        fill={isOverlayOpen ? '#FFFFFF' : nbCount > 0 ? '#1D4ED8' : '#475569'}
+                        className="font-mono"
+                      >
+                        {nbCount > 0 ? `CoT ${nbCount}` : 'CoT'}
+                      </text>
+                    </g>
                     <text
                       x="12"
                       y="38"
@@ -471,6 +546,23 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNotify }: M
                     );
                   })()}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => toggleReasoningOverlay(selectedNode.id)}
+                  aria-pressed={overlayNodeId === selectedNode.id}
+                  className={`mt-2 w-full px-3.5 py-2 text-xs font-medium rounded-lg border inline-flex items-center justify-center gap-2 transition-colors ${
+                    overlayNodeId === selectedNode.id
+                      ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                      : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                  }`}
+                >
+                  <ListChecks className="w-3.5 h-3.5" />
+                  {overlayNodeId === selectedNode.id
+                    ? `Hide Reasoning Protocol`
+                    : (notebookCountByNode.get(selectedNode.id) ?? 0) > 0
+                      ? `Show Reasoning Protocol (${notebookCountByNode.get(selectedNode.id)})`
+                      : `Start Reasoning Protocol`}
+                </button>
               </div>
 
               <div className="space-y-1.5">
@@ -739,6 +831,37 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNotify }: M
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Node-Scoped Reasoning Protocol Overlay */}
+      {overlayNodeId && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-start justify-center p-3 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Node Reasoning Protocol Overlay"
+          onClick={() => setOverlayNodeId(null)}
+        >
+          <div
+            className="w-full max-w-[1340px] bg-[#fafbfd] border border-slate-200 rounded-2xl shadow-2xl p-5 sm:p-7 my-auto max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ReasoningView
+              state={state}
+              focusNodeId={overlayNodeId}
+              overlay
+              onClose={() => setOverlayNodeId(null)}
+              onFocusNode={(nid) => {
+                onSelectNode(nid);
+                setOverlayNodeId(null);
+              }}
+              onNavigate={(tab) => {
+                setOverlayNodeId(null);
+                onNavigate?.(tab);
+              }}
+              onNotify={onNotify}
+            />
           </div>
         </div>
       )}

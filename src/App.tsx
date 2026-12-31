@@ -9,6 +9,7 @@ import {
   History,
   UploadCloud,
   BookMarked,
+  ListChecks,
   Menu,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import type {
   ProofEdge,
   ProofNode,
   PublishJob,
+  ReasoningNotebook,
   WorkspaceSnapshot,
 } from './types';
 import { api } from './lib/api';
@@ -29,6 +31,7 @@ import { TeamView } from './components/TeamView';
 import { FrontierPanel } from './components/FrontierPanel';
 import { OverviewView } from './components/OverviewView';
 import { WorkspaceView } from './components/WorkspaceView';
+import { ReasoningView } from './components/ReasoningView';
 import { MindMapView } from './components/MindMapView';
 import { VectorSpaceView } from './components/VectorSpaceView';
 import { CommsView } from './components/CommsView';
@@ -37,8 +40,10 @@ import { PublishingView } from './components/PublishingView';
 import { BlueprintView } from './components/BlueprintView';
 
 type TabId =
-  | 'team' | 'overview'
+  | 'team'
+  | 'overview'
   | 'workspace'
+  | 'reasoning'
   | 'mindmap'
   | 'vectors'
   | 'comms'
@@ -49,6 +54,7 @@ type TabId =
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'workspace', label: 'Workspace', icon: FileCode2 },
+  { id: 'reasoning', label: 'Reasoning Protocol', icon: ListChecks },
   { id: 'team', label: 'Team & Self-Assessment', icon: GitFork },
   { id: 'mindmap', label: 'Mind Map', icon: GitFork },
   { id: 'vectors', label: 'Vector Space', icon: Orbit },
@@ -179,6 +185,17 @@ export default function App() {
                     : [job, ...prev.publishJobs],
                 };
               }
+              case 'reasoning:update': {
+                const nb = msg.payload as ReasoningNotebook;
+                const existing = prev.reasoningNotebooks ?? [];
+                const exists = existing.some((n) => n.id === nb.id);
+                return {
+                  ...prev,
+                  reasoningNotebooks: exists
+                    ? existing.map((n) => (n.id === nb.id ? nb : n))
+                    : [nb, ...existing],
+                };
+              }
               default:
                 return prev;
             }
@@ -257,6 +274,8 @@ export default function App() {
       case 'overview':
         return { label: 'Open Workspace', onClick: () => handleNavigate('workspace') };
       case 'workspace':
+        return { label: 'Reasoning Protocol', onClick: () => handleNavigate('reasoning') };
+      case 'reasoning':
         return { label: 'Inspect Mind Map', onClick: () => handleNavigate('mindmap') };
       case 'mindmap':
         return { label: 'Vector Space', onClick: () => handleNavigate('vectors') };
@@ -454,6 +473,18 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'reasoning' && (
+            <ReasoningView
+              state={state}
+              onFocusNode={(nid) => {
+                setSelectedNodeId(nid);
+                setActiveTab('mindmap');
+              }}
+              onNavigate={handleNavigate}
+              onNotify={notify}
+            />
+          )}
+
           {activeTab === 'mindmap' && (
             <ResearchPanel state={state} selectedNodeId={selectedNodeId} selected={approach} onSelectApproach={setApproach} onFilter={setMemberNodes} onSelectNode={setSelectedNodeId} onNotify={(m) => notify('error', m)} />
           )}
@@ -470,6 +501,7 @@ export default function App() {
               })()}
               selectedNodeId={selectedNodeId}
               onSelectNode={setSelectedNodeId}
+              onNavigate={handleNavigate}
               onNotify={notify}
             />
           )}

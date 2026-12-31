@@ -8,6 +8,10 @@ import type {
   ProofNode,
   PublishJob,
   RagQueryResponse,
+  ReasoningLens,
+  ReasoningNotebook,
+  ReasoningStageId,
+  ReasoningStageStatus,
   VectorDoc,
   WorkspaceSnapshot,
 } from '../types';
@@ -157,5 +161,83 @@ export const api = {
   retryPublish: (id: string) =>
     apiRequest<{ job: PublishJob; auditEntry: AuditEntry }>(`/api/publish/${id}/retry`, {
       method: 'POST',
+    }),
+
+  listReasoning: () =>
+    apiRequest<{ notebooks: ReasoningNotebook[] }>('/api/reasoning'),
+
+  createReasoning: (body: {
+    title: string;
+    targetNodeId?: string;
+    lens: ReasoningLens;
+    problemStatement: string;
+    teamContext?: string;
+  }) =>
+    apiRequest<{ notebook: ReasoningNotebook; auditEntry: AuditEntry }>('/api/reasoning', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateReasoning: (
+    id: string,
+    patch: {
+      title?: string;
+      targetNodeId?: string;
+      lens?: ReasoningLens;
+      problemStatement?: string;
+      teamContext?: string;
+      stageUpdate?: {
+        stageId: ReasoningStageId;
+        content: string;
+        status?: ReasoningStageStatus;
+      };
+      handoff?: ReasoningNotebook['handoff'];
+    }
+  ) =>
+    apiRequest<{ notebook: ReasoningNotebook; auditEntry: AuditEntry }>(`/api/reasoning/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  promoteReasoningNode: (
+    id: string,
+    body: {
+      label: string;
+      type: 'lemma' | 'conjecture' | 'dead_end' | 'prior_art' | 'construction';
+      notes?: string;
+      connectRelation?: 'depends_on' | 'supports' | 'contradicts' | 'analogy';
+    }
+  ) =>
+    apiRequest<{ node: ProofNode; edge: ProofEdge | null; auditEntry: AuditEntry }>(
+      `/api/reasoning/${id}/promote-node`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  shareReasoningHandoff: (
+    id: string,
+    body: { channel: ChatMessage['channel']; body: string }
+  ) =>
+    apiRequest<{ message: ChatMessage; auditEntry: AuditEntry }>(
+      `/api/reasoning/${id}/share-handoff`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  draftReasoningStage: (
+    id: string,
+    body: { stageId: ReasoningStageId; stageTitle: string; stageSummary: string }
+  ) =>
+    apiRequest<{
+      draft: string;
+      retrieved: Array<{ doc: VectorDoc; similarity: number }>;
+      auditEntry: AuditEntry;
+    }>(`/api/reasoning/${id}/draft-stage`, {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 };

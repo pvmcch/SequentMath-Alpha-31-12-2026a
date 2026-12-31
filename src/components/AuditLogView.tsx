@@ -187,6 +187,7 @@ export function AuditLogView({ state, onNotify }: AuditLogViewProps) {
           <option value="proof_node">Proof nodes</option>
           <option value="proof_edge">Proof edges</option>
           <option value="rag_query">RAG agent queries</option>
+          <option value="reasoning_notebook">Reasoning notebooks</option>
           <option value="publish_job">Publishing jobs</option>
           <option value="project_lock">Project lock</option>
           <option value="auth">Authentication</option>
