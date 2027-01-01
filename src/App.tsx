@@ -13,6 +13,7 @@ import {
   Menu,
   Play,
   Box,
+  Mic,
   X,
 } from 'lucide-react';
 import type {
@@ -23,6 +24,7 @@ import type {
   ProofNode,
   PublishJob,
   ReasoningNotebook,
+  VoiceNoteClientItem,
   WorkspaceSnapshot,
 } from './types';
 import { api } from './lib/api';
@@ -42,6 +44,7 @@ import { PublishingView } from './components/PublishingView';
 import { BlueprintView } from './components/BlueprintView';
 import { IntroVideoModal } from './components/IntroVideoModal';
 import { Visualizer3DView } from './components/xr/Visualizer3DView';
+import { VoiceCaptureModal, type VoiceCaptureContext } from './components/voice/VoiceCaptureModal';
 
 type TabId =
   | 'team'
@@ -83,6 +86,8 @@ export default function App() {
   const [vectorQuerySeed, setVectorQuerySeed] = useState<string | undefined>(undefined);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [introVideoOpen, setIntroVideoOpen] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [voiceNotes, setVoiceNotes] = useState<VoiceNoteClientItem[]>([]);
 
   const [wsConnected, setWsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
@@ -111,9 +116,31 @@ export default function App() {
     }
   }, []);
 
+  const fetchVoiceNotes = useCallback(async () => {
+    try {
+      const res = await api.listVoiceNotes();
+      setVoiceNotes(res.notes);
+    } catch {
+      // ignore if not signed in yet
+    }
+  }, []);
+
   useEffect(() => {
     void fetchState();
-  }, [fetchState]);
+    void fetchVoiceNotes();
+  }, [fetchState, fetchVoiceNotes]);
+
+  // Global keyboard shortcut (Alt+V) to launch Fast Thought Capture from any screen
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'v' || e.key === 'V')) {
+        e.preventDefault();
+        setVoiceModalOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Real WebSocket connection with idempotent event handlers & reconnect
   useEffect(() => {
@@ -134,6 +161,10 @@ export default function App() {
       socket.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data as string) as { event: string; payload: unknown };
+          if (msg.event === 'voice:updated') {
+            void fetchVoiceNotes();
+            return;
+          }
           setState((prev) => {
             if (!prev) return prev;
             switch (msg.event) {
@@ -226,7 +257,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
     };
-  }, [fetchState]);
+  }, [fetchState, fetchVoiceNotes]);
 
   async function handleSwitchMember(memberId: string) {
     try {
@@ -236,6 +267,7 @@ export default function App() {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'presence:identify', memberId: res.member.id }));
       }
+      void fetchVoiceNotes();
       notify('info', `Authenticated as ${res.member.name} (${res.member.roleLabel}).`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to switch session.');
@@ -463,12 +495,23 @@ export default function App() {
             {state.activeProject.code} · {state.activeProject.milestoneLabel}
           </div>
 
-          <button
-            onClick={headerCta.onClick}
-            className="px-4 py-2 text-xs font-medium bg-blue-700 text-white hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            {headerCta.label}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setVoiceModalOpen(true)}
+              title="Fast Thought Capture (Alt+V) · Direct STT · LLM Off"
+              className="px-3 py-2 text-xs font-medium bg-slate-900 text-white hover:bg-slate-800 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Voice Note</span>
+            </button>
+            <button
+              onClick={headerCta.onClick}
+              className="px-4 py-2 text-xs font-medium bg-blue-700 text-white hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              {headerCta.label}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 px-4 sm:px-8 py-8 min-w-0">
@@ -553,6 +596,8 @@ export default function App() {
             <CommsView
               state={state}
               wsConnected={wsConnected}
+              voiceNotes={voiceNotes}
+              onOpenVoiceCapture={() => setVoiceModalOpen(true)}
               onJumpToNode={(nid) => {
                 setSelectedNodeId(nid);
                 setActiveTab('mindmap');
@@ -588,6 +633,45 @@ export default function App() {
       )}
 
       <IntroVideoModal open={introVideoOpen} onClose={() => setIntroVideoOpen(false)} />
+
+      <VoiceCaptureModal
+        open={voiceModalOpen}
+        state={state}
+        context={(() => {
+          const ws = state.workspaces[currentMember.id];
+          const focusedNodeId =
+            activeTab === 'mindmap' || activeTab === 'visualizer'
+              ? selectedNodeId
+              : ws?.focusNodeId;
+          const focusedNode = focusedNodeId
+            ? state.nodes.find((n) => n.id === focusedNodeId)
+            : undefined;
+          const workstreamId =
+            approach?.id || ws?.activeBranch || `${state.activeProject.code}:${activeTab}`;
+          const workstreamTitle =
+            approach?.name ||
+            (ws?.activeBranch
+              ? `${state.activeProject.shortTitle} · ${ws.activeBranch}`
+              : `${state.activeProject.shortTitle} · ${activeNav.label}`);
+          const ctx: VoiceCaptureContext = {
+            workstreamId,
+            workstreamTitle,
+            view: activeTab,
+            ...(focusedNode
+              ? {
+                  nodeId: focusedNode.id,
+                  nodeTitle: `${focusedNode.code}: ${focusedNode.label}`,
+                }
+              : {}),
+          };
+          return ctx;
+        })()}
+        voiceNotes={voiceNotes}
+        onRefreshNotes={fetchVoiceNotes}
+        onSaved={() => void fetchVoiceNotes()}
+        onNotify={notify}
+        onClose={() => setVoiceModalOpen(false)}
+      />
     </div>
   );
 }

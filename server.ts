@@ -15,6 +15,17 @@ import { team } from './server/team';
 import { checkLean, semanticScores } from './server/research';
 import { renderIntroSharePage } from './server/intro-page';
 import { activeClaim, demoteUnsupported, downstream, unmet } from './src/lib/frontier';
+import { redactExpletives } from './src/lib/expletiveFilter';
+import {
+  createVoiceNote,
+  deleteVoiceNoteAudio,
+  getAuthorizedAudioPath,
+  getStoredVoiceNoteById,
+  listVoiceNotesForViewer,
+  MAX_AUDIO_BYTES,
+  normalizeAudioMime,
+  toClientDTO,
+} from './server/voice-notes';
 import type { Member, ProofEdge, ProofNode, PublishJob, ReasoningNotebook, ReasoningStageId } from './src/types';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -151,7 +162,14 @@ interface AuthedRequest extends Request {
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+const jsonSmall = express.json({ limit: '1mb' });
+const jsonVoice = express.json({ limit: '12mb' });
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.method === 'POST' && req.path === '/api/voice-notes') {
+    return next();
+  }
+  return jsonSmall(req, res, next);
+});
 
 // Track live WebSocket clients and their active member IDs
 const wsClients = new Map<WebSocket, { memberId: string }>();
@@ -168,6 +186,16 @@ function broadcast(event: string, payload: unknown): void {
   const msg = JSON.stringify({ event, payload });
   for (const client of wsClients.keys()) {
     if (client.readyState === WebSocket.OPEN) {
+      client.send(msg);
+    }
+  }
+}
+
+function sendToMembers(memberIds: Iterable<string>, event: string, payload: unknown): void {
+  const allow = new Set(memberIds);
+  const msg = JSON.stringify({ event, payload });
+  for (const [client, info] of wsClients.entries()) {
+    if (allow.has(info.memberId) && client.readyState === WebSocket.OPEN) {
       client.send(msg);
     }
   }
@@ -1239,6 +1267,253 @@ app.patch('/api/messages/:id/pin', (req: Request, res: Response) => {
   store.save();
   broadcast('chat:pin', { id: msg.id, pinned: msg.pinned });
   res.json({ message: msg });
+});
+
+// ============================================================
+// Fast Thought Capture (Voice-to-Text) — Strictly LLM-Independent
+// ============================================================
+const CreateVoiceNoteSchema = z.object({
+  durationSec: z.number().finite().min(0).max(600),
+  workstreamId: z.string().trim().min(1).max(120),
+  workstreamTitle: z.string().trim().max(180).optional(),
+  context: z.object({
+    view: z.string().trim().min(1).max(60),
+    nodeId: z.string().trim().max(80).optional(),
+    nodeTitle: z.string().trim().max(180).optional(),
+  }),
+  rawTranscript: z.string().max(12000),
+  finalTranscript: z.string().trim().min(1).max(12000),
+  routingMode: z.enum(['private', 'direct', 'all']),
+  recipientIds: z.array(z.string().trim().min(1).max(40)).max(25).optional(),
+  sttEngine: z.enum(['web_speech', 'whisper_local', 'stt_api']).default('web_speech'),
+  audioBase64: z.string().max(11_500_000).optional(),
+  audioMimeType: z.string().trim().max(80).optional(),
+});
+
+app.get('/api/voice-notes', (req: Request, res: Response) => {
+  const member = (req as AuthedRequest).member;
+  const notes = listVoiceNotesForViewer(member.id);
+  res.json({ notes });
+});
+
+app.post('/api/voice-notes', jsonVoice, (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  const parsed = CreateVoiceNoteSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid voice note payload.' });
+    return;
+  }
+
+  const input = parsed.data;
+  const data = store.getData();
+
+  // Always re-run deterministic expletive redaction server-side (never call LLM)
+  const rawCheck = redactExpletives(input.rawTranscript);
+  const finalCheck = redactExpletives(input.finalTranscript);
+  if (!finalCheck.text.trim()) {
+    res.status(400).json({ error: 'Transcript cannot be empty.' });
+    return;
+  }
+
+  const wasEdited = rawCheck.text.trim() !== finalCheck.text.trim();
+  const totalRedactedCount = Math.max(rawCheck.count, finalCheck.count);
+
+  // Validate recipients against actual project members
+  const validMemberIds = new Set(data.members.map((m) => m.id));
+  const cleanRecipients =
+    input.routingMode === 'direct'
+      ? Array.from(new Set((input.recipientIds ?? []).filter((id) => validMemberIds.has(id) && id !== actor.id)))
+      : [];
+  if (input.routingMode === 'direct' && cleanRecipients.length === 0) {
+    res.status(400).json({ error: 'Select at least one team recipient for direct routing.' });
+    return;
+  }
+
+  // Decode & validate optional original audio (kept strictly unedited & author-only)
+  let audioBuffer: Buffer | undefined;
+  let audioMimeType: string | undefined;
+  if (input.audioBase64 && input.audioBase64.length > 0) {
+    const base64Clean = input.audioBase64.includes(',')
+      ? input.audioBase64.split(',').pop() || ''
+      : input.audioBase64;
+    const buf = Buffer.from(base64Clean, 'base64');
+    if (buf.length === 0) {
+      res.status(400).json({ error: 'Audio payload is empty or invalid.' });
+      return;
+    }
+    if (buf.length > MAX_AUDIO_BYTES) {
+      res.status(413).json({ error: 'Audio recording exceeds the 8 MB limit.' });
+      return;
+    }
+    const mime = normalizeAudioMime(input.audioMimeType);
+    if (!mime) {
+      res.status(400).json({ error: 'Unsupported audio MIME type.' });
+      return;
+    }
+    audioBuffer = buf;
+    audioMimeType = mime;
+  }
+
+  let stored;
+  try {
+    stored = createVoiceNote({
+      authorId: actor.id,
+      authorName: actor.name,
+      durationSec: input.durationSec,
+      workstreamId: input.workstreamId,
+      workstreamTitle: input.workstreamTitle,
+      context: {
+        view: input.context.view,
+        nodeId: input.context.nodeId,
+        nodeTitle: input.context.nodeTitle,
+      },
+      rawRedacted: rawCheck.text.trim(),
+      finalRedacted: finalCheck.text.trim(),
+      expletivesRedactedCount: totalRedactedCount,
+      wasEdited,
+      routingMode: input.routingMode,
+      recipientIds: cleanRecipients,
+      sttEngine: input.sttEngine,
+      audioBuffer,
+      audioMimeType,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to save voice note.',
+    });
+    return;
+  }
+
+  const authorDto = toClientDTO(stored, actor.id);
+
+  // If routed to ALL team members, post redacted text-only message to Comms channel
+  // (NEVER include audio URLs, filenames, paths, or playback flags!)
+  let sharedMessage = null;
+  if (input.routingMode === 'all') {
+    const channel =
+      input.context.view === 'workspace' ? 'formalization' : input.context.view === 'vectors' ? 'literature' : 'general';
+    const ctxTag = input.workstreamTitle
+      ? `[Voice Note · ${input.workstreamTitle}]`
+      : `[Voice Note · ${input.workstreamId}]`;
+    sharedMessage = {
+      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+      channel: channel as 'general' | 'formalization' | 'literature',
+      authorId: actor.id,
+      body: `${ctxTag} ${finalCheck.text.trim()}`,
+      linkedNodeId: input.context.nodeId && data.nodes.some((n) => n.id === input.context.nodeId)
+        ? input.context.nodeId
+        : undefined,
+      pinned: false,
+      timestamp: stored.createdAt,
+    };
+    data.messages.push(sharedMessage);
+    store.save();
+    broadcast('chat:new', sharedMessage);
+  }
+
+  // Record audit metadata only (never log audio paths or raw unredacted speech)
+  const entry = store.appendAudit({
+    actorId: actor.id,
+    actorType: 'human',
+    action: 'VOICE_NOTE_SAVED',
+    targetType: 'voice_note',
+    targetId: stored.id,
+    summary: `${actor.shortName} captured a ${input.routingMode} voice note in ${input.workstreamTitle || input.workstreamId} (${input.sttEngine}, LLM off).`,
+    metadata: {
+      routingMode: input.routingMode,
+      recipientCount: cleanRecipients.length,
+      expletivesRedactedCount: totalRedactedCount,
+      wasEdited,
+      llmUsed: false,
+      audioArchived: Boolean(audioBuffer),
+    },
+  });
+  broadcast('audit:append', entry);
+
+  // Notify authorized viewers to refresh over cookie-authenticated HTTP GET /api/voice-notes
+  // (never send private/direct transcript content or audio metadata inside WebSocket frames)
+  sendToMembers([actor.id], 'voice:updated', { id: stored.id });
+  if (input.routingMode === 'direct') {
+    sendToMembers(cleanRecipients, 'voice:updated', { id: stored.id });
+  } else if (input.routingMode === 'all') {
+    const otherIds = data.members.map((m) => m.id).filter((id) => id !== actor.id);
+    sendToMembers(otherIds, 'voice:updated', { id: stored.id });
+  }
+
+  res.status(201).json({ note: authorDto, message: sharedMessage, auditEntry: entry });
+});
+
+// Strictly author-only audio playback (403 Forbidden for ALL non-authors, including admins and recipients)
+app.get('/api/voice-notes/:id/audio', (req: Request, res: Response) => {
+  const viewer = (req as AuthedRequest).member;
+  const note = getStoredVoiceNoteById(req.params.id);
+  if (!note) {
+    res.status(404).json({ error: 'Voice note not found.' });
+    return;
+  }
+  if (note.authorId !== viewer.id) {
+    res.status(403).json({ error: 'Forbidden: original voice note audio is strictly author-only.' });
+    return;
+  }
+  const file = getAuthorizedAudioPath(note);
+  if (!file) {
+    res.status(404).json({ error: 'Archived audio is unavailable or has been deleted.' });
+    return;
+  }
+
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Content-Disposition', 'inline');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', file.mimeType);
+
+  const range = req.headers.range;
+  if (range) {
+    const match = /bytes=(\d+)-(\d*)/.exec(range);
+    if (!match) {
+      res.status(416).setHeader('Content-Range', `bytes */${file.size}`).end();
+      return;
+    }
+    const start = Number(match[1]);
+    const end = match[2] ? Math.min(file.size - 1, Number(match[2])) : file.size - 1;
+    if (start >= file.size || start > end) {
+      res.status(416).setHeader('Content-Range', `bytes */${file.size}`).end();
+      return;
+    }
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${file.size}`);
+    res.setHeader('Content-Length', String(end - start + 1));
+    fs.createReadStream(file.filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.setHeader('Content-Length', String(file.size));
+  fs.createReadStream(file.filePath).pipe(res);
+});
+
+app.delete('/api/voice-notes/:id/audio', (req: Request, res: Response) => {
+  const viewer = (req as AuthedRequest).member;
+  const result = deleteVoiceNoteAudio(req.params.id, viewer.id);
+  if (result.status === 'not_found') {
+    res.status(404).json({ error: 'Voice note not found.' });
+    return;
+  }
+  if (result.status === 'forbidden') {
+    res.status(403).json({ error: 'Forbidden: only the author may delete archived audio.' });
+    return;
+  }
+  const entry = store.appendAudit({
+    actorId: viewer.id,
+    actorType: 'human',
+    action: 'VOICE_NOTE_AUDIO_DELETED',
+    targetType: 'voice_note',
+    targetId: req.params.id,
+    summary: `${viewer.shortName} permanently deleted archived audio for voice note ${req.params.id}.`,
+  });
+  broadcast('audit:append', entry);
+  res.json({ note: result.note, auditEntry: entry });
 });
 
 // Audit log verification (recomputes SHA-256 chain from genesis)

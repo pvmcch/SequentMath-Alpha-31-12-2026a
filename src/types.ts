@@ -186,7 +186,18 @@ export interface AuditEntry {
   actorId: string;
   actorType: 'human' | 'agent';
   action: string;
-  targetType: 'workspace' | 'proof_node' | 'proof_edge' | 'rag_query' | 'publish_job' | 'project_lock' | 'auth' | 'comms' | 'approach' | 'reasoning_notebook';
+  targetType:
+    | 'workspace'
+    | 'proof_node'
+    | 'proof_edge'
+    | 'rag_query'
+    | 'publish_job'
+    | 'project_lock'
+    | 'auth'
+    | 'comms'
+    | 'approach'
+    | 'reasoning_notebook'
+    | 'voice_note';
   targetId: string;
   summary: string;
   metadata?: Record<string, string | number | boolean>;
@@ -303,4 +314,46 @@ export interface AuditVerifyResponse {
   genesisHash: string;
   headHash: string;
   verifiedAt: string;
+}
+
+export type VoiceNoteRoutingMode = 'private' | 'direct' | 'all';
+
+export interface VoiceNoteRecord {
+  id: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
+  durationSec: number;
+  workstreamId: string;
+  workstreamTitle?: string;
+  context: {
+    view: string;
+    nodeId?: string;
+    nodeTitle?: string;
+  };
+  transcript: {
+    rawRedacted: string;
+    finalRedacted: string;
+    expletivesRedactedCount: number;
+    wasEdited: boolean;
+  };
+  routing: {
+    mode: VoiceNoteRoutingMode;
+    recipientIds: string[];
+  };
+  audio: {
+    mimeType: string;
+    accessPolicy: 'author_only';
+    deletedAt?: string;
+  };
+  stt: {
+    engine: 'web_speech' | 'whisper_local' | 'stt_api';
+    llmUsed: false;
+  };
+}
+
+export interface VoiceNoteClientItem extends VoiceNoteRecord {
+  isAuthor: boolean;
+  canPlayAudio: boolean;
+  hasAudio: boolean;
 }

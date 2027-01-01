@@ -1,17 +1,27 @@
 import { useState } from 'react';
 import { Send, Pin, Link2 } from 'lucide-react';
-import type { AppStateSnapshot, ChatMessage } from '../types';
+import type { AppStateSnapshot, ChatMessage, VoiceNoteClientItem } from '../types';
 import { api } from '../lib/api';
 import { Avatar, formatShortTime } from './Avatar';
+import { VoiceNotesPanel } from './voice/VoiceNotesPanel';
 
 interface CommsViewProps {
   state: AppStateSnapshot;
   wsConnected: boolean;
+  voiceNotes: VoiceNoteClientItem[];
+  onOpenVoiceCapture: () => void;
   onJumpToNode: (nodeId: string) => void;
   onNotify: (tone: 'info' | 'error' | 'success', msg: string) => void;
 }
 
-export function CommsView({ state, wsConnected, onJumpToNode, onNotify }: CommsViewProps) {
+export function CommsView({
+  state,
+  wsConnected,
+  voiceNotes,
+  onOpenVoiceCapture,
+  onJumpToNode,
+  onNotify,
+}: CommsViewProps) {
   const [channel, setChannel] = useState<ChatMessage['channel']>('general');
   const [body, setBody] = useState('');
   const [linkedNodeId, setLinkedNodeId] = useState('');
@@ -229,6 +239,14 @@ export function CommsView({ state, wsConnected, onJumpToNode, onNotify }: CommsV
           </div>
         </form>
       </section>
+
+      <div className="lg:col-span-12">
+        <VoiceNotesPanel
+          notes={voiceNotes}
+          onOpenCapture={onOpenVoiceCapture}
+          onJumpToNode={onJumpToNode}
+        />
+      </div>
     </div>
   );
 }

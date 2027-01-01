@@ -240,4 +240,41 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  listVoiceNotes: () =>
+    apiRequest<{ notes: import('../types').VoiceNoteClientItem[] }>('/api/voice-notes'),
+
+  createVoiceNote: (body: {
+    durationSec: number;
+    workstreamId: string;
+    workstreamTitle?: string;
+    context: {
+      view: string;
+      nodeId?: string;
+      nodeTitle?: string;
+    };
+    rawTranscript: string;
+    finalTranscript: string;
+    routingMode: import('../types').VoiceNoteRoutingMode;
+    recipientIds?: string[];
+    sttEngine: 'web_speech' | 'whisper_local' | 'stt_api';
+    audioBase64?: string;
+    audioMimeType?: string;
+  }) =>
+    apiRequest<{
+      note: import('../types').VoiceNoteClientItem;
+      message: ChatMessage | null;
+      auditEntry: AuditEntry;
+    }>('/api/voice-notes', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  deleteVoiceNoteAudio: (id: string) =>
+    apiRequest<{
+      note: import('../types').VoiceNoteClientItem;
+      auditEntry: AuditEntry;
+    }>(`/api/voice-notes/${id}/audio`, {
+      method: 'DELETE',
+    }),
 };
