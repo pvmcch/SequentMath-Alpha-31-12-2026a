@@ -1,0 +1,106 @@
+{
+  "node-goal": {
+    "nodeId": "node-goal",
+    "workstreamId": "THM-0",
+    "bullets": [
+      {
+        "id": "cot-seed-node-goal-1",
+        "section": "current_focus",
+        "tag": "NEEDS_CHECK",
+        "text": "Root shared target theorem. Requires combining the L²-flattening step, Frobenius quasirandomness multiplicity bound, and explicit girth-based escape from proper subgroups.",
+        "updatedBy": "elena",
+        "updatedAt": "2027-01-01T13:11:35.792Z"
+      },
+      {
+        "id": "cot-seed-node-goal-2",
+        "section": "needs_from_team",
+        "tag": "NEEDS_CHECK",
+        "text": "Verify exact hypothesis alignment with arXiv:math/0606435, Zbl 1168.05031.",
+        "updatedBy": "elena",
+        "updatedAt": "2027-01-01T13:11:35.792Z"
+      }
+    ],
+    "updatedAt": "2027-01-01T13:11:35.793Z",
+    "updatedBy": "elena",
+    "activityCountAtLastUpdate": 1,
+    "generatedBy": "human"
+  },
+  "node-frobenius": {
+    "nodeId": "node-frobenius",
+    "workstreamId": "LEM-1",
+    "bullets": [
+      {
+        "id": "cot-seed-node-frobenius-1",
+        "section": "what_holds",
+        "tag": "SOLID",
+        "text": "Classical bound on minimal nontrivial complex representation degree of PSL(2, p). Gives automatic multiplicity amplification for every nontrivial eigenvalue.",
+        "updatedBy": "amara",
+        "updatedAt": "2026-12-18T09:00:00Z"
+      },
+      {
+        "id": "cot-seed-node-frobenius-2",
+        "section": "needs_from_team",
+        "tag": "NEEDS_CHECK",
+        "text": "Verify exact hypothesis alignment with Mathlib.RepresentationTheory.Basic, MR2371376.",
+        "updatedBy": "amara",
+        "updatedAt": "2026-12-18T09:00:00Z"
+      }
+    ],
+    "updatedAt": "2026-12-18T09:00:00Z",
+    "updatedBy": "amara",
+    "activityCountAtLastUpdate": 0,
+    "generatedBy": "human"
+  },
+  "node-flattening": {
+    "nodeId": "node-flattening",
+    "workstreamId": "CONJ-2",
+    "bullets": [
+      {
+        "id": "cot-seed-node-flattening-1",
+        "section": "current_focus",
+        "tag": "NEEDS_CHECK",
+        "text": "Core analytic bottleneck. Reduces convolution L² norm strictly below trivial threshold whenever measure avoids proper subgroups.",
+        "updatedBy": "elena",
+        "updatedAt": "2026-12-20T09:40:00Z"
+      },
+      {
+        "id": "cot-seed-node-flattening-2",
+        "section": "needs_from_team",
+        "tag": "NEEDS_CHECK",
+        "text": "Verify exact hypothesis alignment with arXiv:math/0606435, Zbl 1173.11011.",
+        "updatedBy": "elena",
+        "updatedAt": "2026-12-20T09:40:00Z"
+      }
+    ],
+    "updatedAt": "2026-12-20T09:40:00Z",
+    "updatedBy": "elena",
+    "activityCountAtLastUpdate": 0,
+    "generatedBy": "human"
+  },
+  "node-girth": {
+    "nodeId": "node-girth",
+    "workstreamId": "LEM-3",
+    "bullets": [
+      {
+        "id": "cot-seed-node-girth-1",
+        "section": "what_holds",
+        "tag": "SOLID",
+        "text": "Non-concentration bound for short random walks inside Borel, Cartan, or dihedral subgroups using ping-pong height estimate in SL(2, ℤ).",
+        "updatedBy": "kenji",
+        "updatedAt": "2026-12-19T14:22:00Z"
+      },
+      {
+        "id": "cot-seed-node-girth-2",
+        "section": "needs_from_team",
+        "tag": "NEEDS_CHECK",
+        "text": "Verify exact hypothesis alignment with arXiv:0809.3982, Mathlib.GroupTheory.Subgroup.Basic.",
+        "updatedBy": "kenji",
+        "updatedAt": "2026-12-19T14:22:00Z"
+      }
+    ],
+    "updatedAt": "2026-12-19T14:22:00Z",
+    "updatedBy": "kenji",
+    "activityCountAtLastUpdate": 0,
+    "generatedBy": "human"
+  }
+}

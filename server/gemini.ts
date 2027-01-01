@@ -126,3 +126,48 @@ ${contextLines || '(none)'}`;
   return output;
 }
 
+export async function runCotSummaryDraft(params: {
+  nodeCode: string;
+  nodeLabel: string;
+  nodeStatus: string;
+  nodeNotes: string;
+  leanSignature: string;
+  reasoningSnippets: string[];
+  linkedMessages: string[];
+  sharedVoiceNotes: string[];
+}): Promise<
+  Array<{
+    section: 'current_focus' | 'what_holds' | 'dead_ends' | 'open_bottleneck' | 'needs_from_team';
+    tag?: 'SOLID' | 'DEAD_END' | 'NEEDS_CHECK' | 'DISPUTED';
+    text: string;
+  }>
+> {
+  const systemInstruction = `You are drafting a concise, structured Chain-of-Thought summary for human mathematicians in SequentMath.
+Preserve uncertainty rigorously. Do NOT claim unverified steps are proven.
+Allowed sections: "current_focus", "what_holds", "dead_ends", "open_bottleneck", "needs_from_team".
+Allowed tags: "SOLID", "DEAD_END", "NEEDS_CHECK", "DISPUTED".
+Return ONLY a valid JSON array of objects: [{ "section": "...", "tag": "...", "text": "..." }].
+Keep bullets short, factual, grounded strictly in the provided node context, and free of any audio URLs or unverified speculation.`;
+
+  const input = JSON.stringify({
+    node: `${params.nodeCode}: ${params.nodeLabel}`,
+    status: params.nodeStatus,
+    notes: params.nodeNotes,
+    leanSignature: params.leanSignature,
+    reasoningSnippets: params.reasoningSnippets.slice(0, 12),
+    linkedMessages: params.linkedMessages.slice(0, 12),
+    sharedVoiceNotes: params.sharedVoiceNotes.slice(0, 12),
+  });
+
+  const raw = (await modelCall('summary', input, systemInstruction))
+    .trim()
+    .replace(/^```(?:json)?\s*|\s*```$/g, '');
+  if (!raw) {
+    throw new Error('Model returned an empty CoT summary draft.');
+  }
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new Error('Model draft did not return a JSON array of bullets.');
+  }
+  return parsed;
+}

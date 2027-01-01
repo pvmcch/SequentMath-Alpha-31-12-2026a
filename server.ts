@@ -8,7 +8,12 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
-import { generateStatusSummaryDraft, runRagSynthesis, runReasoningStageDraft } from './server/gemini';
+import {
+  generateStatusSummaryDraft,
+  runCotSummaryDraft,
+  runRagSynthesis,
+  runReasoningStageDraft,
+} from './server/gemini';
 import { cosineSimilarity, encodeQueryToVector, store } from './server/store';
 import { buildSeedReasoningNotebooks } from './server/reasoning-seed';
 import { team } from './server/team';
@@ -26,7 +31,13 @@ import {
   normalizeAudioMime,
   toClientDTO,
 } from './server/voice-notes';
-import type { Member, ProofEdge, ProofNode, PublishJob, ReasoningNotebook, ReasoningStageId } from './src/types';
+import {
+  appendVoiceBulletToCoTSummary,
+  loadCoTSummaries,
+  normalizeBullets,
+  upsertNodeCoTSummary,
+} from './server/cot-summaries';
+import type { CoTSection, CoTStatusTag, Member, ProofEdge, ProofNode, PublishJob, ReasoningNotebook, ReasoningStageId } from './src/types';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -1288,6 +1299,19 @@ const CreateVoiceNoteSchema = z.object({
   sttEngine: z.enum(['web_speech', 'whisper_local', 'stt_api']).default('web_speech'),
   audioBase64: z.string().max(11_500_000).optional(),
   audioMimeType: z.string().trim().max(80).optional(),
+  appendToCoT: z
+    .object({
+      nodeId: z.string().trim().min(1).max(80),
+      section: z.enum([
+        'current_focus',
+        'what_holds',
+        'dead_ends',
+        'open_bottleneck',
+        'needs_from_team',
+      ]),
+      tag: z.enum(['SOLID', 'DEAD_END', 'NEEDS_CHECK', 'DISPUTED']).optional(),
+    })
+    .optional(),
 });
 
 app.get('/api/voice-notes', (req: Request, res: Response) => {
@@ -1440,7 +1464,276 @@ app.post('/api/voice-notes', jsonVoice, (req: Request, res: Response) => {
     sendToMembers(otherIds, 'voice:updated', { id: stored.id });
   }
 
-  res.status(201).json({ note: authorDto, message: sharedMessage, auditEntry: entry });
+  // Optionally append the post-edit, redacted transcript directly to a node's CoT Summary
+  // (Strictly LLM-off; never includes audio URLs or unredacted speech)
+  let updatedCoTSummary = null;
+  if (input.appendToCoT) {
+    const targetNode = data.nodes.find((n) => n.id === input.appendToCoT!.nodeId);
+    if (targetNode) {
+      const counts = computeNodeActivityCounts(actor.id);
+      updatedCoTSummary = appendVoiceBulletToCoTSummary({
+        seedNodes: data.nodes,
+        nodeId: targetNode.id,
+        workstreamId: input.workstreamId || targetNode.code,
+        section: input.appendToCoT.section as CoTSection,
+        tag: input.appendToCoT.tag as CoTStatusTag | undefined,
+        text: finalCheck.text.trim(),
+        sourceVoiceNoteId: stored.id,
+        actorId: actor.id,
+        currentActivityCount: counts[targetNode.id] ?? 0,
+      });
+      broadcast('cot:update', { nodeId: targetNode.id, summary: updatedCoTSummary });
+      const cotEntry = store.appendAudit({
+        actorId: actor.id,
+        actorType: 'human',
+        action: 'COT_SUMMARY_VOICE_APPENDED',
+        targetType: 'cot_summary',
+        targetId: targetNode.id,
+        summary: `${actor.shortName} appended redacted voice note to ${targetNode.code} CoT summary (${input.appendToCoT.section}).`,
+        metadata: { sourceVoiceNoteId: stored.id, llmUsed: false },
+      });
+      broadcast('audit:append', cotEntry);
+    }
+  }
+
+  res.status(201).json({
+    note: authorDto,
+    message: sharedMessage,
+    cotSummary: updatedCoTSummary,
+    auditEntry: entry,
+  });
+});
+
+// ============================================================
+// Structured Chain-of-Thought (CoT) Summaries per Node/Workstream
+// ============================================================
+function computeNodeActivityCounts(viewerId?: string): Record<string, number> {
+  const data = store.getData();
+  const counts: Record<string, number> = {};
+  const bump = (nodeId: string | undefined) => {
+    if (!nodeId) return;
+    counts[nodeId] = (counts[nodeId] ?? 0) + 1;
+  };
+
+  for (const nb of data.reasoningNotebooks ?? []) {
+    if (!nb.targetNodeId) continue;
+    for (const st of Object.values(nb.stages)) {
+      if (st?.content?.trim()) bump(nb.targetNodeId);
+    }
+  }
+  for (const msg of data.messages) {
+    if (msg.linkedNodeId) bump(msg.linkedNodeId);
+  }
+  // Count linked voice notes visible to the viewer (or shared team-wide notes)
+  const visibleVoice = listVoiceNotesForViewer(viewerId ?? '__public__');
+  for (const vn of visibleVoice) {
+    if (vn.context.nodeId) bump(vn.context.nodeId);
+  }
+  return counts;
+}
+
+const SaveCoTSummarySchema = z.object({
+  workstreamId: z.string().trim().min(1).max(120).optional(),
+  generatedBy: z.enum(['human', 'llm_confirmed']).default('human'),
+  bullets: z
+    .array(
+      z.object({
+        id: z.string().trim().max(80).optional(),
+        section: z.enum([
+          'current_focus',
+          'what_holds',
+          'dead_ends',
+          'open_bottleneck',
+          'needs_from_team',
+        ]),
+        tag: z.enum(['SOLID', 'DEAD_END', 'NEEDS_CHECK', 'DISPUTED']).optional(),
+        text: z.string().trim().min(1).max(1200),
+        sourceVoiceNoteId: z.string().trim().max(80).optional(),
+      })
+    )
+    .max(80),
+});
+
+app.get('/api/cot-summaries', (req: Request, res: Response) => {
+  const viewer = (req as AuthedRequest).member;
+  const data = store.getData();
+  const summaries = loadCoTSummaries(data.nodes);
+  const activityCounts = computeNodeActivityCounts(viewer.id);
+  res.json({ summaries, activityCounts });
+});
+
+app.put('/api/cot-summaries/:nodeId', (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  const data = store.getData();
+  const node = data.nodes.find((n) => n.id === req.params.nodeId);
+  if (!node) {
+    res.status(404).json({ error: 'Proof node not found.' });
+    return;
+  }
+
+  const parsed = SaveCoTSummarySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid CoT summary payload.' });
+    return;
+  }
+
+  const cleanBullets = normalizeBullets(parsed.data.bullets, actor.id);
+  const activityCounts = computeNodeActivityCounts(actor.id);
+  const saved = upsertNodeCoTSummary({
+    seedNodes: data.nodes,
+    nodeId: node.id,
+    workstreamId: parsed.data.workstreamId || node.code,
+    bullets: cleanBullets,
+    actorId: actor.id,
+    activityCountAtLastUpdate: activityCounts[node.id] ?? 0,
+    generatedBy: parsed.data.generatedBy,
+  });
+
+  const entry = store.appendAudit({
+    actorId: actor.id,
+    actorType: 'human',
+    action:
+      parsed.data.generatedBy === 'llm_confirmed'
+        ? 'COT_SUMMARY_AI_CONFIRMED'
+        : 'COT_SUMMARY_SAVED',
+    targetType: 'cot_summary',
+    targetId: node.id,
+    summary: `${actor.shortName} saved ${cleanBullets.length} CoT summary bullet(s) on ${node.code} (${parsed.data.generatedBy}).`,
+    metadata: {
+      bulletCount: cleanBullets.length,
+      generatedBy: parsed.data.generatedBy,
+      activityCountAtLastUpdate: saved.activityCountAtLastUpdate,
+    },
+  });
+
+  broadcast('cot:update', { nodeId: node.id, summary: saved });
+  broadcast('audit:append', entry);
+  res.json({ summary: saved, activityCount: activityCounts[node.id] ?? 0, auditEntry: entry });
+});
+
+const AppendVoiceToCoTSchema = z.object({
+  voiceNoteId: z.string().trim().min(6).max(80),
+  section: z.enum([
+    'current_focus',
+    'what_holds',
+    'dead_ends',
+    'open_bottleneck',
+    'needs_from_team',
+  ]),
+  tag: z.enum(['SOLID', 'DEAD_END', 'NEEDS_CHECK', 'DISPUTED']).optional(),
+});
+
+app.post('/api/cot-summaries/:nodeId/append-voice', (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  const data = store.getData();
+  const node = data.nodes.find((n) => n.id === req.params.nodeId);
+  if (!node) {
+    res.status(404).json({ error: 'Proof node not found.' });
+    return;
+  }
+  const parsed = AppendVoiceToCoTSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid append-voice payload.' });
+    return;
+  }
+
+  // Strictly verify caller can access this voice note (never leaks private notes)
+  const note = getStoredVoiceNoteById(parsed.data.voiceNoteId);
+  if (!note) {
+    res.status(404).json({ error: 'Voice note not found.' });
+    return;
+  }
+  const canRead =
+    note.authorId === actor.id ||
+    note.routing.mode === 'all' ||
+    (note.routing.mode === 'direct' && note.routing.recipientIds.includes(actor.id));
+  if (!canRead) {
+    res.status(403).json({ error: 'Forbidden: you do not have access to this voice note.' });
+    return;
+  }
+
+  const activityCounts = computeNodeActivityCounts(actor.id);
+  const updated = appendVoiceBulletToCoTSummary({
+    seedNodes: data.nodes,
+    nodeId: node.id,
+    workstreamId: note.workstreamId || node.code,
+    section: parsed.data.section,
+    tag: parsed.data.tag,
+    text: note.transcript.finalRedacted,
+    sourceVoiceNoteId: note.id,
+    actorId: actor.id,
+    currentActivityCount: activityCounts[node.id] ?? 0,
+  });
+
+  const entry = store.appendAudit({
+    actorId: actor.id,
+    actorType: 'human',
+    action: 'COT_SUMMARY_VOICE_APPENDED',
+    targetType: 'cot_summary',
+    targetId: node.id,
+    summary: `${actor.shortName} appended redacted voice note to ${node.code} CoT summary (${parsed.data.section}).`,
+    metadata: { sourceVoiceNoteId: note.id, llmUsed: false },
+  });
+
+  broadcast('cot:update', { nodeId: node.id, summary: updated });
+  broadcast('audit:append', entry);
+  res.json({ summary: updated, activityCount: activityCounts[node.id] ?? 0, auditEntry: entry });
+});
+
+// Optional LLM-gated draft endpoint (never overwrites saved bullets; requires explicit human confirmation)
+app.post('/api/cot-summaries/:nodeId/draft-ai', async (req: Request, res: Response) => {
+  const actor = (req as AuthedRequest).member;
+  const data = store.getData();
+  const node = data.nodes.find((n) => n.id === req.params.nodeId);
+  if (!node) {
+    res.status(404).json({ error: 'Proof node not found.' });
+    return;
+  }
+
+  const reasoningSnippets: string[] = [];
+  for (const nb of data.reasoningNotebooks ?? []) {
+    if (nb.targetNodeId !== node.id) continue;
+    for (const [k, st] of Object.entries(nb.stages)) {
+      if (st?.content?.trim()) {
+        reasoningSnippets.push(`[${k} · ${st.status}] ${st.content.trim().slice(0, 320)}`);
+      }
+    }
+  }
+  const linkedMessages = data.messages
+    .filter((m) => m.linkedNodeId === node.id)
+    .map((m) => m.body.slice(0, 280));
+  // Only include shared (routing.mode === 'all') redacted voice transcripts — never private/direct audio or text
+  const sharedVoiceNotes = listVoiceNotesForViewer('__shared_only__')
+    .filter((vn) => vn.routing.mode === 'all' && vn.context.nodeId === node.id)
+    .map((vn) => vn.transcript.finalRedacted.slice(0, 280));
+
+  try {
+    const rawDraft = await runCotSummaryDraft({
+      nodeCode: node.code,
+      nodeLabel: node.label,
+      nodeStatus: node.status,
+      nodeNotes: node.notes,
+      leanSignature: node.leanSignature,
+      reasoningSnippets,
+      linkedMessages,
+      sharedVoiceNotes,
+    });
+    const draftBullets = normalizeBullets(rawDraft, actor.id);
+    const entry = store.appendAudit({
+      actorId: actor.id,
+      actorType: 'agent',
+      action: 'COT_SUMMARY_AI_DRAFTED',
+      targetType: 'cot_summary',
+      targetId: node.id,
+      summary: `Drafted ${draftBullets.length} candidate CoT bullet(s) for ${node.code} awaiting human confirmation.`,
+    });
+    broadcast('audit:append', entry);
+    res.json({ draftBullets, auditEntry: entry });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'AI summary draft unavailable.';
+    const status = /approval|authori|off|suspend|unanimous/i.test(msg) ? 403 : 500;
+    res.status(status).json({ error: msg });
+  }
 });
 
 // Strictly author-only audio playback (403 Forbidden for ALL non-authors, including admins and recipients)

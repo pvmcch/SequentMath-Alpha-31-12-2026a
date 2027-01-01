@@ -13,12 +13,15 @@ import {
 } from 'lucide-react';
 import type {
   AppStateSnapshot,
+  CoTSection,
+  CoTStatusTag,
   VoiceNoteClientItem,
   VoiceNoteRoutingMode,
 } from '../../types';
 import { api } from '../../lib/api';
 import { redactExpletives } from '../../lib/expletiveFilter';
 import { formatShortTime } from '../Avatar';
+import { COT_SECTIONS, COT_TAG_LIST, COT_TAG_META } from '../cot/cotConstants';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -119,6 +122,10 @@ export function VoiceCaptureModal({
   const [sttError, setSttError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [appendToCoT, setAppendToCoT] = useState(false);
+  const [cotSection, setCotSection] = useState<CoTSection>('current_focus');
+  const [cotTag, setCotTag] = useState<CoTStatusTag | ''>('NEEDS_CHECK');
+  const [appendingId, setAppendingId] = useState<string | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -194,6 +201,7 @@ export function VoiceCaptureModal({
     setAudioPreviewUrl(null);
     setRoutingMode('private');
     setRecipientIds([]);
+    setAppendToCoT(false);
     setSttError(null);
   }, [audioPreviewUrl, stopTracksAndTimers]);
 
@@ -383,6 +391,15 @@ export function VoiceCaptureModal({
         sttEngine: 'web_speech',
         audioBase64,
         audioMimeType: audioBase64 ? audioMime : undefined,
+        ...(appendToCoT && selectedNode
+          ? {
+              appendToCoT: {
+                nodeId: selectedNode.id,
+                section: cotSection,
+                tag: cotTag || undefined,
+              },
+            }
+          : {}),
       });
 
       onSaved(res.note);
@@ -413,6 +430,27 @@ export function VoiceCaptureModal({
       onNotify('error', err instanceof Error ? err.message : 'Unable to delete audio.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleAppendArchivedToCoT = async (note: VoiceNoteClientItem) => {
+    if (!note.context.nodeId) return;
+    setAppendingId(note.id);
+    try {
+      await api.appendVoiceToCoTSummary(note.context.nodeId, {
+        voiceNoteId: note.id,
+        section: cotSection,
+        tag: cotTag || undefined,
+      });
+      await onRefreshNotes();
+      onNotify(
+        'success',
+        `Appended redacted transcript to ${note.context.nodeTitle || note.context.nodeId} CoT summary.`
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to append to CoT summary.');
+    } finally {
+      setAppendingId(null);
     }
   };
 
@@ -722,6 +760,50 @@ export function VoiceCaptureModal({
                   </div>
                 )}
               </div>
+
+              {/* Optional Direct Append to Linked Node CoT Summary */}
+              {linkedNodeId && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={appendToCoT}
+                      onChange={(e) => setAppendToCoT(e.target.checked)}
+                      className="rounded border-slate-300 accent-blue-700"
+                    />
+                    Append redacted transcript to linked node’s CoT Summary
+                  </label>
+                  {appendToCoT && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <select
+                        aria-label="CoT Summary section"
+                        value={cotSection}
+                        onChange={(e) => setCotSection(e.target.value as CoTSection)}
+                        className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-800"
+                      >
+                        {COT_SECTIONS.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        aria-label="CoT Summary status tag"
+                        value={cotTag}
+                        onChange={(e) => setCotTag(e.target.value as CoTStatusTag | '')}
+                        className="px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-800"
+                      >
+                        <option value="">No status tag</option>
+                        {COT_TAG_LIST.map((t) => (
+                          <option key={t} value={t}>
+                            {COT_TAG_META[t].bracket}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             /* Voice Archive Tab */
@@ -768,6 +850,19 @@ export function VoiceCaptureModal({
                     <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
                       {note.transcript.finalRedacted}
                     </p>
+
+                    {note.context.nodeId && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={appendingId === note.id}
+                          onClick={() => void handleAppendArchivedToCoT(note)}
+                          className="px-2.5 py-1 text-[11px] font-medium text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer disabled:opacity-50"
+                        >
+                          {appendingId === note.id ? 'Appending…' : 'Add redacted text to CoT Summary'}
+                        </button>
+                      </div>
+                    )}
 
                     {/* STRICT AUTHOR-ONLY AUDIO PLAYBACK — never rendered for non-authors */}
                     {note.isAuthor && note.canPlayAudio ? (

@@ -20,6 +20,7 @@ import type {
   AppStateSnapshot,
   AuditEntry,
   ChatMessage,
+  NodeCoTSummary,
   ProofEdge,
   ProofNode,
   PublishJob,
@@ -88,6 +89,8 @@ export default function App() {
   const [introVideoOpen, setIntroVideoOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voiceNotes, setVoiceNotes] = useState<VoiceNoteClientItem[]>([]);
+  const [cotSummaries, setCotSummaries] = useState<Record<string, NodeCoTSummary>>({});
+  const [cotActivityCounts, setCotActivityCounts] = useState<Record<string, number>>({});
 
   const [wsConnected, setWsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
@@ -125,10 +128,21 @@ export default function App() {
     }
   }, []);
 
+  const fetchCoTSummaries = useCallback(async () => {
+    try {
+      const res = await api.listCoTSummaries();
+      setCotSummaries(res.summaries);
+      setCotActivityCounts(res.activityCounts);
+    } catch {
+      // ignore if not signed in yet
+    }
+  }, []);
+
   useEffect(() => {
     void fetchState();
     void fetchVoiceNotes();
-  }, [fetchState, fetchVoiceNotes]);
+    void fetchCoTSummaries();
+  }, [fetchState, fetchVoiceNotes, fetchCoTSummaries]);
 
   // Global keyboard shortcut (Alt+V) to launch Fast Thought Capture from any screen
   useEffect(() => {
@@ -163,7 +177,17 @@ export default function App() {
           const msg = JSON.parse(event.data as string) as { event: string; payload: unknown };
           if (msg.event === 'voice:updated') {
             void fetchVoiceNotes();
+            void fetchCoTSummaries();
             return;
+          }
+          if (msg.event === 'cot:update') {
+            const p = msg.payload as { nodeId: string; summary: NodeCoTSummary };
+            setCotSummaries((prev) => ({ ...prev, [p.nodeId]: p.summary }));
+            void fetchCoTSummaries();
+            return;
+          }
+          if (msg.event === 'chat:new' || msg.event === 'reasoning:update') {
+            void fetchCoTSummaries();
           }
           setState((prev) => {
             if (!prev) return prev;
@@ -257,7 +281,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
     };
-  }, [fetchState, fetchVoiceNotes]);
+  }, [fetchState, fetchVoiceNotes, fetchCoTSummaries]);
 
   async function handleSwitchMember(memberId: string) {
     try {
@@ -268,6 +292,7 @@ export default function App() {
         wsRef.current.send(JSON.stringify({ type: 'presence:identify', memberId: res.member.id }));
       }
       void fetchVoiceNotes();
+      void fetchCoTSummaries();
       notify('info', `Authenticated as ${res.member.name} (${res.member.roleLabel}).`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'Unable to switch session.');
@@ -577,6 +602,12 @@ export default function App() {
               selectedNodeId={selectedNodeId}
               onSelectNode={setSelectedNodeId}
               onNavigate={handleNavigate}
+              cotSummaries={cotSummaries}
+              cotActivityCounts={cotActivityCounts}
+              onCoTSummaryUpdated={(summary, count) => {
+                setCotSummaries((prev) => ({ ...prev, [summary.nodeId]: summary }));
+                setCotActivityCounts((prev) => ({ ...prev, [summary.nodeId]: count }));
+              }}
               onNotify={notify}
             />
           )}
@@ -667,8 +698,13 @@ export default function App() {
           return ctx;
         })()}
         voiceNotes={voiceNotes}
-        onRefreshNotes={fetchVoiceNotes}
-        onSaved={() => void fetchVoiceNotes()}
+        onRefreshNotes={async () => {
+          await Promise.all([fetchVoiceNotes(), fetchCoTSummaries()]);
+        }}
+        onSaved={() => {
+          void fetchVoiceNotes();
+          void fetchCoTSummaries();
+        }}
         onNotify={notify}
         onClose={() => setVoiceModalOpen(false)}
       />

@@ -260,10 +260,16 @@ export const api = {
     sttEngine: 'web_speech' | 'whisper_local' | 'stt_api';
     audioBase64?: string;
     audioMimeType?: string;
+    appendToCoT?: {
+      nodeId: string;
+      section: import('../types').CoTSection;
+      tag?: import('../types').CoTStatusTag;
+    };
   }) =>
     apiRequest<{
       note: import('../types').VoiceNoteClientItem;
       message: ChatMessage | null;
+      cotSummary: import('../types').NodeCoTSummary | null;
       auditEntry: AuditEntry;
     }>('/api/voice-notes', {
       method: 'POST',
@@ -276,5 +282,59 @@ export const api = {
       auditEntry: AuditEntry;
     }>(`/api/voice-notes/${id}/audio`, {
       method: 'DELETE',
+    }),
+
+  listCoTSummaries: () =>
+    apiRequest<{
+      summaries: Record<string, import('../types').NodeCoTSummary>;
+      activityCounts: Record<string, number>;
+    }>('/api/cot-summaries'),
+
+  saveCoTSummary: (
+    nodeId: string,
+    body: {
+      workstreamId?: string;
+      generatedBy: 'human' | 'llm_confirmed';
+      bullets: Array<{
+        id?: string;
+        section: import('../types').CoTSection;
+        tag?: import('../types').CoTStatusTag;
+        text: string;
+        sourceVoiceNoteId?: string;
+      }>;
+    }
+  ) =>
+    apiRequest<{
+      summary: import('../types').NodeCoTSummary;
+      activityCount: number;
+      auditEntry: AuditEntry;
+    }>(`/api/cot-summaries/${encodeURIComponent(nodeId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
+  appendVoiceToCoTSummary: (
+    nodeId: string,
+    body: {
+      voiceNoteId: string;
+      section: import('../types').CoTSection;
+      tag?: import('../types').CoTStatusTag;
+    }
+  ) =>
+    apiRequest<{
+      summary: import('../types').NodeCoTSummary;
+      activityCount: number;
+      auditEntry: AuditEntry;
+    }>(`/api/cot-summaries/${encodeURIComponent(nodeId)}/append-voice`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  draftCoTSummaryWithAI: (nodeId: string) =>
+    apiRequest<{
+      draftBullets: import('../types').CoTBullet[];
+      auditEntry: AuditEntry;
+    }>(`/api/cot-summaries/${encodeURIComponent(nodeId)}/draft-ai`, {
+      method: 'POST',
     }),
 };

@@ -1289,6 +1289,116 @@
       "targetId": "vn_myczvfwf_f68ee09cff7a",
       "summary": "K. Takahashi permanently deleted archived audio for voice note vn_myczvfwf_f68ee09cff7a.",
       "entryHash": "068317cb61a0f4d867c1c5839158a8e6bc7e30cc16e66e4299f019ea39d191e0"
+    },
+    {
+      "seq": 14,
+      "id": "aud-014",
+      "timestamp": "2027-01-01T13:11:35.733Z",
+      "prevHash": "068317cb61a0f4d867c1c5839158a8e6bc7e30cc16e66e4299f019ea39d191e0",
+      "actorId": "elena",
+      "actorType": "human",
+      "action": "SESSION_AUTHENTICATED",
+      "targetType": "auth",
+      "targetId": "elena",
+      "summary": "Switched open-testing session to Dr. Elena Rostova (Principal Investigator).",
+      "metadata": {
+        "orcid": "0000-0002-4189-3104",
+        "role": "pi",
+        "openTesting": true
+      },
+      "entryHash": "7288b648b6e75f84551f4102a82c2f0cdbf5c8c8ea8ef220b2abbfe5b3fed550"
+    },
+    {
+      "seq": 15,
+      "id": "aud-015",
+      "timestamp": "2027-01-01T13:11:35.746Z",
+      "prevHash": "7288b648b6e75f84551f4102a82c2f0cdbf5c8c8ea8ef220b2abbfe5b3fed550",
+      "actorId": "kenji",
+      "actorType": "human",
+      "action": "SESSION_AUTHENTICATED",
+      "targetType": "auth",
+      "targetId": "kenji",
+      "summary": "Switched open-testing session to Prof. Kenji Takahashi (Senior Formalizer).",
+      "metadata": {
+        "orcid": "0000-0003-7712-9045",
+        "role": "formalizer",
+        "openTesting": true
+      },
+      "entryHash": "f06009ea9259a13a1817bd27f5210273396cbe67d60b1bc7f09657ddc734fa7d"
+    },
+    {
+      "seq": 16,
+      "id": "aud-016",
+      "timestamp": "2027-01-01T13:11:35.767Z",
+      "prevHash": "f06009ea9259a13a1817bd27f5210273396cbe67d60b1bc7f09657ddc734fa7d",
+      "actorId": "elena",
+      "actorType": "human",
+      "action": "COT_SUMMARY_SAVED",
+      "targetType": "cot_summary",
+      "targetId": "node-goal",
+      "summary": "E. Rostova saved 1 CoT summary bullet(s) on THM-0 (human).",
+      "metadata": {
+        "bulletCount": 1,
+        "generatedBy": "human",
+        "activityCountAtLastUpdate": 1
+      },
+      "entryHash": "7f98ddaac38b62f6a34d1973eed77fbf30104270e099ff018e47720b0c869372"
+    },
+    {
+      "seq": 17,
+      "id": "aud-017",
+      "timestamp": "2027-01-01T13:11:35.781Z",
+      "prevHash": "7f98ddaac38b62f6a34d1973eed77fbf30104270e099ff018e47720b0c869372",
+      "actorId": "kenji",
+      "actorType": "human",
+      "action": "VOICE_NOTE_SAVED",
+      "targetType": "voice_note",
+      "targetId": "vn_myd0hpb8_24faa189ec74",
+      "summary": "K. Takahashi captured a private voice note in THM-0 (web_speech, LLM off).",
+      "metadata": {
+        "routingMode": "private",
+        "recipientCount": 0,
+        "expletivesRedactedCount": 1,
+        "wasEdited": false,
+        "llmUsed": false,
+        "audioArchived": false
+      },
+      "entryHash": "760f36883fa4236328b736babc2e6ff3094c66e5350aa68f8d15a620147f2d7f"
+    },
+    {
+      "seq": 18,
+      "id": "aud-018",
+      "timestamp": "2027-01-01T13:11:35.782Z",
+      "prevHash": "760f36883fa4236328b736babc2e6ff3094c66e5350aa68f8d15a620147f2d7f",
+      "actorId": "kenji",
+      "actorType": "human",
+      "action": "COT_SUMMARY_VOICE_APPENDED",
+      "targetType": "cot_summary",
+      "targetId": "node-goal",
+      "summary": "K. Takahashi appended redacted voice note to THM-0 CoT summary (open_bottleneck).",
+      "metadata": {
+        "sourceVoiceNoteId": "vn_myd0hpb8_24faa189ec74",
+        "llmUsed": false
+      },
+      "entryHash": "de3ab1323ad35dcffb53b5e5c1946bdbcd39faa754b8788cfdf1322e10a51cf5"
+    },
+    {
+      "seq": 19,
+      "id": "aud-019",
+      "timestamp": "2027-01-01T13:11:35.793Z",
+      "prevHash": "de3ab1323ad35dcffb53b5e5c1946bdbcd39faa754b8788cfdf1322e10a51cf5",
+      "actorId": "elena",
+      "actorType": "human",
+      "action": "COT_SUMMARY_SAVED",
+      "targetType": "cot_summary",
+      "targetId": "node-goal",
+      "summary": "E. Rostova saved 2 CoT summary bullet(s) on THM-0 (human).",
+      "metadata": {
+        "bulletCount": 2,
+        "generatedBy": "human",
+        "activityCountAtLastUpdate": 1
+      },
+      "entryHash": "70c2776b0c0797579598de11e0abd99612621269c634109856c73b77ec5b9ac1"
     }
   ],
   "publishJobs": [

@@ -197,7 +197,8 @@ export interface AuditEntry {
     | 'comms'
     | 'approach'
     | 'reasoning_notebook'
-    | 'voice_note';
+    | 'voice_note'
+    | 'cot_summary';
   targetId: string;
   summary: string;
   metadata?: Record<string, string | number | boolean>;
@@ -240,6 +241,7 @@ export interface AppStateSnapshot {
   auditLog: AuditEntry[];
   publishJobs: PublishJob[];
   reasoningNotebooks?: ReasoningNotebook[];
+  cotSummaries?: Record<string, NodeCoTSummary>;
   presenceIds: string[];
   currentMemberId: string;
 }
@@ -356,4 +358,33 @@ export interface VoiceNoteClientItem extends VoiceNoteRecord {
   isAuthor: boolean;
   canPlayAudio: boolean;
   hasAudio: boolean;
+}
+
+export type CoTStatusTag = 'SOLID' | 'DEAD_END' | 'NEEDS_CHECK' | 'DISPUTED';
+
+export type CoTSection =
+  | 'current_focus'
+  | 'what_holds'
+  | 'dead_ends'
+  | 'open_bottleneck'
+  | 'needs_from_team';
+
+export interface CoTBullet {
+  id: string;
+  section: CoTSection;
+  tag?: CoTStatusTag;
+  text: string;
+  sourceVoiceNoteId?: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface NodeCoTSummary {
+  nodeId: string;
+  workstreamId: string;
+  bullets: CoTBullet[];
+  updatedAt: string;
+  updatedBy: string;
+  activityCountAtLastUpdate: number;
+  generatedBy: 'human' | 'llm_confirmed';
 }

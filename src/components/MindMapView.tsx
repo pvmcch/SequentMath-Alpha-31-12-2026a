@@ -1,15 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Link2, ZoomIn, ZoomOut, RotateCcw, X, ListChecks } from 'lucide-react';
-import type { AppStateSnapshot, EdgeRelation, NodeStatus, NodeType, ProofNode } from '../types';
+import type {
+  AppStateSnapshot,
+  EdgeRelation,
+  NodeCoTSummary,
+  NodeStatus,
+  NodeType,
+  ProofNode,
+} from '../types';
 import { api } from '../lib/api';
 import { Avatar, statusMeta } from './Avatar';
 import { ReasoningView } from './ReasoningView';
+import { CoTSummaryPanel } from './cot/CoTSummaryPanel';
+import { CollatedResearchNode } from './cot/CollatedResearchNode';
 
 interface MindMapViewProps {
   state: AppStateSnapshot;
   selectedNodeId: string;
   onSelectNode: (id: string) => void;
   onNavigate?: (tab: string) => void;
+  cotSummaries: Record<string, NodeCoTSummary>;
+  cotActivityCounts: Record<string, number>;
+  onCoTSummaryUpdated: (summary: NodeCoTSummary, activityCount: number) => void;
   onNotify: (tone: 'info' | 'error' | 'success', msg: string) => void;
 }
 
@@ -21,7 +33,16 @@ const EDGE_STYLE: Record<EdgeRelation, { color: string; dash: string }> = {
   merged_into: { color: '#1D4ED8', dash: '' },
 };
 
-export function MindMapView({ state, selectedNodeId, onSelectNode, onNavigate, onNotify }: MindMapViewProps) {
+export function MindMapView({
+  state,
+  selectedNodeId,
+  onSelectNode,
+  onNavigate,
+  cotSummaries,
+  cotActivityCounts,
+  onCoTSummaryUpdated,
+  onNotify,
+}: MindMapViewProps) {
   const currentUser = state.members.find((m) => m.id === state.currentMemberId) ?? state.members[0];
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -622,6 +643,15 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNavigate, o
                   </p>
                 )}
               </div>
+
+              <CoTSummaryPanel
+                node={selectedNode}
+                members={state.members}
+                summary={cotSummaries[selectedNode.id]}
+                activityCount={cotActivityCounts[selectedNode.id] ?? 0}
+                onUpdated={onCoTSummaryUpdated}
+                onNotify={onNotify}
+              />
             </>
           ) : (
             <p className="text-xs text-slate-500">Select a node on the canvas to inspect details.</p>
@@ -865,6 +895,14 @@ export function MindMapView({ state, selectedNodeId, onSelectNode, onNavigate, o
           </div>
         </div>
       )}
+
+      {/* Free-floating draggable Collated Research Node */}
+      <CollatedResearchNode
+        nodes={state.nodes}
+        summaries={cotSummaries}
+        activityCounts={cotActivityCounts}
+        onJumpToNode={(nid) => onSelectNode(nid)}
+      />
     </div>
   );
 }
