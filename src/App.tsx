@@ -12,6 +12,7 @@ import {
   ListChecks,
   Menu,
   Play,
+  Box,
   X,
 } from 'lucide-react';
 import type {
@@ -40,6 +41,7 @@ import { AuditLogView } from './components/AuditLogView';
 import { PublishingView } from './components/PublishingView';
 import { BlueprintView } from './components/BlueprintView';
 import { IntroVideoModal } from './components/IntroVideoModal';
+import { Visualizer3DView } from './components/xr/Visualizer3DView';
 
 type TabId =
   | 'team'
@@ -51,7 +53,8 @@ type TabId =
   | 'comms'
   | 'audit'
   | 'publishing'
-  | 'blueprint';
+  | 'blueprint'
+  | 'visualizer';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -64,6 +67,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard 
   { id: 'audit', label: 'Audit Log', icon: History },
   { id: 'publishing', label: 'Publishing', icon: UploadCloud },
   { id: 'blueprint', label: 'Blueprint', icon: BookMarked },
+  { id: 'visualizer', label: '3D XR Visualizer', icon: Box },
 ];
 
 export default function App() {
@@ -284,6 +288,8 @@ export default function App() {
         return { label: 'Vector Space', onClick: () => handleNavigate('vectors') };
       case 'vectors':
         return { label: 'Ask RAG Partner', onClick: () => handleNavigate('workspace') };
+      case 'visualizer':
+        return { label: 'Inspect Mind Map', onClick: () => handleNavigate('mindmap') };
       default:
         return { label: 'Technical Blueprint', onClick: () => handleNavigate('blueprint') };
     }
@@ -560,6 +566,8 @@ export default function App() {
           {activeTab === 'publishing' && <PublishingView state={state} onNotify={notify} />}
 
           {activeTab === 'blueprint' && <BlueprintView state={state} />}
+
+          {activeTab === 'visualizer' && <Visualizer3DView state={state} />}
         </main>
       </div>
 

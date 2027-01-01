@@ -1522,7 +1522,11 @@ async function start() {
     });
   }
 
-  const host = process.env.HOST || '0.0.0.0';
+  const envHost = process.env.HOST?.trim();
+  const host =
+    !envHost || envHost === '127.0.0.1' || envHost === 'localhost' || envHost === '::1'
+      ? '0.0.0.0'
+      : envHost;
   bootstrapOpenTestingDemoAccess();
   server.listen(PORT, host, () => {
     console.log(`Sequent server running on http://${host}:${PORT}`);

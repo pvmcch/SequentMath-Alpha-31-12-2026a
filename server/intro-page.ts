@@ -61,7 +61,7 @@ export function renderIntroSharePage(): string {
 <body>
   <div class="stage">
     <button id="toggle-narration" type="button" class="narration-toggle on" aria-pressed="true">Narration: On</button>
-    <video id="intro-video" src="/v/intro.mp4?v=6" controls preload="metadata" playsinline webkit-playsinline></video>
+    <video id="intro-video" src="/v/intro.mp4?v=7" controls preload="metadata" playsinline webkit-playsinline></video>
   </div>
 
   <script>
@@ -77,7 +77,7 @@ export function renderIntroSharePage(): string {
         toggleBtn.setAttribute('aria-pressed', narrationOn ? 'true' : 'false');
         toggleBtn.className = 'narration-toggle' + (narrationOn ? ' on' : '');
         toggleBtn.textContent = narrationOn ? 'Narration: On' : 'Narration: Off';
-        video.src = narrationOn ? '/v/intro.mp4?v=6' : '/v/intro-music.mp4?v=6';
+        video.src = narrationOn ? '/v/intro.mp4?v=7' : '/v/intro-music.mp4?v=7';
       });
 
       video.addEventListener('loadedmetadata', function () {

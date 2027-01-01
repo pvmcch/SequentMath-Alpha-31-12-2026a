@@ -4,13 +4,13 @@ import { Download, X, Volume2, VolumeX, Link2, Check } from 'lucide-react';
 const PROMO_SCENES = [
   {
     startSec: 0,
-    time: '00:00 – 00:22',
+    time: '00:00 – 00:24',
     title: 'Mission & Goals',
     text: 'Mathematicians solve the hardest problems together, yet formal verification, literature retrieval, and AI assistance often fragment that collaboration. SequentMath unites research teams around a single, rigorously verified proof project, keeping human judgment firmly in charge at every step.',
   },
   {
-    startSec: 22,
-    time: '00:22 – 00:52',
+    startSec: 24,
+    time: '00:24 – 00:52',
     title: 'Core Function: Human Mathematical Attention Layer',
     text: 'At the heart of SequentMath is the Human Mathematical Attention Layer. Thirty ranked attention heads span four tiers — from number one, Proof dependency, down to number thirty, Canonical markup. Each mathematician selects up to five personal heads, inspects matches in an interactive zooming and panning graph, and expands full key-value summaries.',
   },
@@ -22,26 +22,32 @@ const PROMO_SCENES = [
   },
   {
     startSec: 76,
-    time: '01:16 – 01:38',
+    time: '01:16 – 01:42',
     title: 'Lean 4 Workspace & RAG Partner',
-    text: 'When ideas are ready to formalize, researchers move into the split Lean 4 workspace with live tactic-state diffs and collaborator branches. Beside it, the RAG Knowledge Partner searches vector representations across Mathlib, arXiv, zbMATH, and MathSciNet.',
+    text: 'When ideas are ready to formalize, researchers move into the split Lean 4 workspace with live tactic-state diffs and collaborator branches. Beside it, the RAG Knowledge Partner searches vector representations across Mathlib, arXiv, zbMATH, and MathSciNet to ground every proof obligation in prior literature.',
   },
   {
-    startSec: 98,
-    time: '01:38 – 01:58',
+    startSec: 102,
+    time: '01:42 – 02:06',
     title: 'Governance & Immutable Audit Ledger',
     text: 'SequentMath enforces role-based access control, a platform-wide single-project lock, and a unanimous four-of-four AI approval gate that stays off by default. Every action writes directly to a tamper-evident, SHA-256 hash-chained audit ledger.',
   },
   {
-    startSec: 118,
-    time: '01:58 – 02:18',
+    startSec: 126,
+    time: '02:06 – 02:28',
     title: 'Audited Open-Science Publishing',
     text: 'When the proof is ready for the world, SequentMath stages gated, reproducible release snapshots for GitHub, OSF, Zenodo, and Figshare. SequentMath — human-led collaborative mathematical discovery, conceived by Paul Vincent Mc Crory.',
   },
+  {
+    startSec: 148,
+    time: '02:28 – 02:57',
+    title: 'Interactive 3D XR Visualizer',
+    text: 'And now, step inside the proof with the interactive 3D XR Visualizer. Built with Three.js and WebXR, it brings the mind map, every node’s seven-stage chain of thought, and custom CSV datasets into a navigable one-meter cube — explore from any external angle, fly through the reasoning graph internally, or enter XR directly in a headset.',
+  },
 ] as const;
 
-const NARRATED_SRC = '/v/intro.mp4?v=6';
-const MUSIC_ONLY_SRC = '/v/intro-music.mp4?v=6';
+const NARRATED_SRC = '/v/intro.mp4?v=7';
+const MUSIC_ONLY_SRC = '/v/intro-music.mp4?v=7';
 
 function sceneIndexForTime(seconds: number): number {
   let idx = 0;
@@ -166,7 +172,7 @@ export function IntroVideoModal({ open, onClose }: IntroVideoModalProps) {
               SequentMath Intro Video
             </h2>
             <p className="text-xs text-slate-500">
-              2:18 · 1280×720 HD · Soft British English narration &amp; ambient stereo score built in
+              2:57 · 1280×720 HD · Soft British English narration &amp; ambient stereo score built in
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -192,7 +198,7 @@ export function IntroVideoModal({ open, onClose }: IntroVideoModalProps) {
               )}
             </button>
             <a
-              href="/v/intro.mp4?download=1&v=6"
+              href="/v/intro.mp4?download=1&v=7"
               download="sequentmath-intro.mp4"
               className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
             >
