@@ -11,6 +11,7 @@ import {
   BookMarked,
   ListChecks,
   Menu,
+  Play,
   X,
 } from 'lucide-react';
 import type {
@@ -38,6 +39,7 @@ import { CommsView } from './components/CommsView';
 import { AuditLogView } from './components/AuditLogView';
 import { PublishingView } from './components/PublishingView';
 import { BlueprintView } from './components/BlueprintView';
+import { IntroVideoModal } from './components/IntroVideoModal';
 
 type TabId =
   | 'team'
@@ -76,6 +78,7 @@ export default function App() {
   const [memberNodes, setMemberNodes] = useState<string[] | null>(null);
   const [vectorQuerySeed, setVectorQuerySeed] = useState<string | undefined>(undefined);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [introVideoOpen, setIntroVideoOpen] = useState(false);
 
   const [wsConnected, setWsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
@@ -319,6 +322,16 @@ export default function App() {
               </button>
             );
           })}
+          <div className="pt-2 mt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setIntroVideoOpen(true)}
+              className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+            >
+              <Play className="w-4 h-4 shrink-0 fill-current" />
+              <span>SequentMath Intro Video</span>
+            </button>
+          </div>
         </nav>
 
         {/* Active RBAC Session Switcher */}
@@ -389,6 +402,19 @@ export default function App() {
                   </button>
                 );
               })}
+              <div className="pt-2 mt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    setIntroVideoOpen(true);
+                  }}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <Play className="w-4 h-4 shrink-0 fill-current" />
+                  <span>SequentMath Intro Video</span>
+                </button>
+              </div>
             </nav>
             <div className="p-4 border-t border-slate-200 space-y-2">
               <div className="text-[11px] text-slate-500">Active RBAC Session</div>
@@ -552,6 +578,8 @@ export default function App() {
           {toast.msg}
         </div>
       )}
+
+      <IntroVideoModal open={introVideoOpen} onClose={() => setIntroVideoOpen(false)} />
     </div>
   );
 }

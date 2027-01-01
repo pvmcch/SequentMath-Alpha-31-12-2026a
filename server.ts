@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { math } from './server/math-routes';
 import * as gov from './server/governance.mjs';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -12,6 +13,7 @@ import { cosineSimilarity, encodeQueryToVector, store } from './server/store';
 import { buildSeedReasoningNotebooks } from './server/reasoning-seed';
 import { team } from './server/team';
 import { checkLean, semanticScores } from './server/research';
+import { renderIntroSharePage } from './server/intro-page';
 import { activeClaim, demoteUnsupported, downstream, unmet } from './src/lib/frontier';
 import type { Member, ProofEdge, ProofNode, PublishJob, ReasoningNotebook, ReasoningStageId } from './src/types';
 
@@ -1461,6 +1463,48 @@ async function start() {
       wsClients.delete(ws);
       broadcast('presence:update', getPresenceIds());
     });
+  });
+
+  // Short shareable player page with on-by-default / toggleable narration (public, no auth/cookies)
+  app.get('/v/intro', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(renderIntroSharePage());
+  });
+
+  function serveIntroFile(req: Request, res: Response, fileName: string, downloadName: string) {
+    const prodFile = path.resolve(process.cwd(), 'dist', fileName);
+    const devFile = path.resolve(process.cwd(), 'public', fileName);
+    const filePath = IS_PROD && fs.existsSync(prodFile) ? prodFile : devFile;
+    if (!fs.existsSync(filePath)) {
+      res.status(404).type('text/plain').send('Intro video not found.');
+      return;
+    }
+    const asDownload = req.query.download === '1';
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader(
+      'Content-Disposition',
+      `${asDownload ? 'attachment' : 'inline'}; filename="${downloadName}"`
+    );
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(filePath);
+  }
+
+  // Direct universal MP4 stream WITH baked-in British English narration + ducked music
+  app.get('/v/intro.mp4', (req: Request, res: Response) => {
+    serveIntroFile(req, res, 'sequentmath-promo.mp4', 'sequentmath-intro.mp4');
+  });
+
+  // Companion music-only MP4 used when Narration is toggled Off
+  app.get('/v/intro-music.mp4', (req: Request, res: Response) => {
+    serveIntroFile(req, res, 'sequentmath-intro-music.mp4', 'sequentmath-intro-music.mp4');
   });
 
   if (!IS_PROD) {
